@@ -109,14 +109,15 @@ off (the repo is private) and is switched on by the repository variable `DOCS_PU
 Cloud sessions have no Telegram, pCloud or secrets. Anything that needs them (creating the bot,
 the rclone remote, deployment) is written as a tutorial or how-to in `docs/` for the maintainer to execute.
 
-Cloud sessions cannot push changes under `.github/workflows/` (the GitHub connection lacks the
-`workflow` scope, so GitHub refuses the push). Do not try. Instead:
+Pushing changes under `.github/workflows/` needs the `workflow` scope on the session's GitHub
+connection. Try the push once. If GitHub refuses it ("without `workflow` scope"), do not retry:
 
 1. Commit the workflow change as its own commit(s), separate from everything else.
-2. Export it with `git format-patch` into a `.patch` file and hand that file to the maintainer (send it in the
-   session and paste it into the PR description, so it survives the container).
+2. Export it with `git format-patch` into a `.patch` file and hand that file to the maintainer
+   (send it in the session and paste it into the PR description, so it survives the container).
 3. Drop those commits from the branch before pushing, and push the rest as usual.
-4. Say in the PR that it needs the patch; the maintainer applies it to the PR branch locally with `git am`.
+4. Say in the PR that it needs the patch; the maintainer applies it to the PR branch locally with
+   `git am`.
 
 Cloud sessions reach GitHub through `gh api` (REST) only; `gh pr` / `gh issue` (GraphQL) do not
 work there.

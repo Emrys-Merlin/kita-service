@@ -74,8 +74,9 @@ commit whose run was skipped is folded into the next release with its label.
 
 ## Change a workflow from a cloud session
 
-Cloud sessions cannot push changes under `.github/workflows/` (the GitHub connection lacks the
-`workflow` scope). The procedure is in the "Environment" section of
+Pushing changes under `.github/workflows/` needs the `workflow` scope on the session's GitHub
+connection. Try the push once; only if GitHub refuses it, hand the change over as a patch. The
+procedure is in the "Environment" section of
 [`CLAUDE.md`](https://github.com/Emrys-Merlin/kita-service/blob/main/CLAUDE.md#environment); in commands:
 
 ```sh
