@@ -92,7 +92,7 @@ git push -u origin <branch>
 ```
 
 Send the `.patch` file in the session and paste it into the PR description, so it survives the
-container, and say in the PR that it needs the patch. Tim applies it to the PR branch locally:
+container, and say in the PR that it needs the patch. The maintainer applies it to the PR branch locally:
 
 ```sh
 git switch <branch>

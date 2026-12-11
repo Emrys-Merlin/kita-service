@@ -1,7 +1,8 @@
 # Weekly Group Post Helper — Build Brief
 
 > Formerly `SPEC.md` at the repo root: the brief the project was bootstrapped from. Kept as
-> written; it is not published on the docs site (see `exclude_docs` in `mkdocs.yml`). The
+> written, except that personal details are replaced by "the operator" and "the host"; it is not
+> published on the docs site (see `exclude_docs` in `mkdocs.yml`). The
 > decisions it records are explained for any operator in [Decisions](decisions.md); the work it
 > describes is tracked in the GitHub issues of milestone MVP.
 >
@@ -12,9 +13,9 @@
 
 ## Goal
 
-Once a week, a job on Sabrina's homelab takes a PDF from pCloud, prepares it, and sends her **one Telegram post**. From her iPhone she then forwards that post by hand:
+Once a week, a job on the operator's host takes a PDF from pCloud, prepares it, and sends the operator **one Telegram post**. From the phone, the operator then forwards that post by hand:
 
-- to a WhatsApp group of about 6 people, most of them not technical, and
+- to a small WhatsApp group, most of them not technical, and
 - to an iCloud **shared album**, one image per PDF page.
 
 The job does not post to WhatsApp or iCloud itself. That was a deliberate choice (see "Decisions").
@@ -23,13 +24,13 @@ The job does not post to WhatsApp or iCloud itself. That was a deliberate choice
 
 | Topic | Decision | Why |
 |---|---|---|
-| WhatsApp | Sabrina forwards by hand; no bot | Unofficial clients (Baileys, whatsmeow, WAHA) break the WhatsApp ToS and risk bans. The official Cloud API Groups feature needs an Official Business Account and allows at most 8 participants. A manual forward takes about 10 seconds a week. |
-| iCloud shared album | Sabrina adds the images from the iOS share sheet | No API can post to shared albums. rclone's iCloud Photos support is read-only. Its trust token also expires after 30 days. |
-| Delivery channel | Telegram Bot API, sent to Sabrina's private chat | Simple and reliable, and the iOS share sheet works from it |
+| WhatsApp | The operator forwards by hand; no bot | Unofficial clients (Baileys, whatsmeow, WAHA) break the WhatsApp ToS and risk bans. The official Cloud API Groups feature needs an Official Business Account and allows at most 8 participants. A manual forward takes about 10 seconds a week. |
+| iCloud shared album | The operator adds the images from the iOS share sheet | No API can post to shared albums. rclone's iCloud Photos support is read-only. Its trust token also expires after 30 days. |
+| Delivery channel | Telegram Bot API, sent to the operator's private chat | Simple and reliable, and the iOS share sheet works from it |
 | Source | pCloud through rclone | Already in use |
 | Cadence | Weekly | |
-| Hosting | Podman on the homelab, run by a systemd Quadlet `.container` and `.timer` | Sabrina prefers Podman. Use `Persistent=true` so a run missed while the host was off gets caught up. One container is enough; there is no need for a pod. |
-| Always-on Apple device | None available | That rules out Mac folder actions and Mac-side automation. |
+| Hosting | Podman on the host, run by a systemd Quadlet `.container` and `.timer` | Podman is preferred. Use `Persistent=true` so a run missed while the host was off gets caught up. One container is enough; there is no need for a pod. |
+| Always-on Apple device | Not assumed | That rules out Mac folder actions and Mac-side automation. |
 
 ## Pipeline (one run)
 
@@ -44,13 +45,13 @@ The job does not post to WhatsApp or iCloud itself. That was a deliberate choice
    - Proposed behaviour:
      - Send the page images with `sendMediaGroup`, with the rendered text as the caption of the first item (caption limit is 1024 characters).
      - If the PDF has more than 10 pages, split it into several albums.
-     - Send the original PDF as a separate document message after the album(s). Keep this behind a config flag (`SEND_PDF`, default on). *(Confirmed by Sabrina.)*
+     - Send the original PDF as a separate document message after the album(s). Keep this behind a config flag (`SEND_PDF`, default on). *(Confirmed by the operator.)*
 6. **State:** record the source file's hash or ID in a state file on a volume, so the same item is never sent twice, even after a retry or a catch-up run.
-7. **Failure handling:** if the source is missing or a step fails, send Sabrina a short Telegram error message, and log to stdout/journald. Exit non-zero.
+7. **Failure handling:** if the source is missing or a step fails, send the operator a short Telegram error message, and log to stdout/journald. Exit non-zero.
 
 ## Project setup: copy Emrys-Merlin/odin
 
-**Set this repo up like https://github.com/Emrys-Merlin/odin**, a public sibling project by the same owner, deployed on the same homelab. Clone it and read its `CLAUDE.md`, `pyproject.toml`, `Containerfile`, `.github/workflows/`, `scripts/`, `deploy/` and `docs/` before you start. Reuse its files where they fit, adapted for kita-service. Specifically:
+**Set this repo up like https://github.com/Emrys-Merlin/odin**, a public sibling project by the same owner, deployed the same way. Clone it and read its `CLAUDE.md`, `pyproject.toml`, `Containerfile`, `.github/workflows/`, `scripts/`, `deploy/` and `docs/` before you start. Reuse its files where they fit, adapted for kita-service. Specifically:
 
 **Versioning and releases**
 
@@ -94,7 +95,7 @@ The job does not post to WhatsApp or iCloud itself. That was a deliberate choice
   - a tutorial for the first deployment: Telegram bot via @BotFather, getting the chat ID, the rclone pCloud remote, the env file, installing the Quadlet units, a first dry run
   - reference pages for configuration, CLI, deployment units and templates
   - an explanation page that records the decisions in this brief, including why there's no WhatsApp or iCloud automation
-- Docs are written for any operator. Homelab-specific details belong in PR descriptions.
+- Docs are written for any operator. Details of a particular deployment belong in PR descriptions.
 
 **Issues and workflow**
 
@@ -135,7 +136,7 @@ Track work in GitHub issues, as odin does. Read odin's issues (REST: `gh api rep
 - Any upload to iCloud (Drive or Photos).
 - Interactive bot commands. The bot only sends.
 
-## Open questions for Sabrina (the builder should make these configurable, not guess)
+## Open questions for the operator (the builder should make these configurable, not guess)
 
 1. The rule for choosing this week's file in pCloud (folder or file naming).
 2. The stamp: what text, on which pages, where on the page.

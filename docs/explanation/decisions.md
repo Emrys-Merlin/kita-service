@@ -8,7 +8,7 @@ a messenger group, and its pages should end up in a shared photo album. This pag
 project approaches that and, above all, what it deliberately does **not** do. The original brief
 it was built from is kept in the repository as
 [`docs/explanation/build-brief.md`](https://github.com/Emrys-Merlin/kita-service/blob/main/docs/explanation/build-brief.md)
-(not published on this site: it names the owner's setup).
+(not published on this site: it is a working brief, not documentation).
 
 ## One Telegram post, forwarded by hand
 

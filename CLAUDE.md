@@ -17,7 +17,7 @@ doubt about a convention (layout, release, docs, deployment), do what odin does.
   milestone **MVP** for the first usable version). One issue per vertical slice; each issue is
   self-contained so a cold Claude Code cloud session can pick it up. Work on exactly one issue per
   session.
-- Changes land via PRs that Tim reviews; CI must be green.
+- Changes land via PRs that the maintainer reviews; CI must be green.
 - Branch from `main`; any branch name is fine (cloud sessions use `claude/<slug>`). Open a PR with
   `Closes #<n>`. Never push to `main`.
 - Things found outside the issue's scope: note them in the PR description or open a new issue —
@@ -69,8 +69,10 @@ https://emrys-merlin.github.io/kita-service/) follows Diátaxis, with the same c
   defaults, placeholders) live once in `reference/`; other pages link there.
 - A PR that changes user-visible behaviour updates the matching docs page in the same PR.
 - Include repo files instead of copying them (`--8<-- "config.example.toml"`).
-- Write for any operator, not for the owner's homelab. Name tools from it only as examples next to
-  the general case. Homelab-specific steps belong in the PR description, not in `docs/`.
+- Write for any operator, not for one particular deployment. Name tools from a setup only as examples
+  next to the general case. Deployment-specific steps belong in the PR description, not in `docs/`.
+  No personal details (names, people, the maintainer's own infrastructure) in `docs/`, issues or
+  code.
 
 ## Design rules
 
@@ -104,16 +106,16 @@ https://emrys-merlin.github.io/kita-service/) follows Diátaxis, with the same c
 ## Environment
 
 Cloud sessions have no Telegram, pCloud or secrets. Anything that needs them (creating the bot,
-the rclone remote, deployment) is written as a tutorial or how-to in `docs/` for Tim to execute.
+the rclone remote, deployment) is written as a tutorial or how-to in `docs/` for the maintainer to execute.
 
 Cloud sessions cannot push changes under `.github/workflows/` (the GitHub connection lacks the
 `workflow` scope, so GitHub refuses the push). Do not try. Instead:
 
 1. Commit the workflow change as its own commit(s), separate from everything else.
-2. Export it with `git format-patch` into a `.patch` file and hand that file to Tim (send it in the
+2. Export it with `git format-patch` into a `.patch` file and hand that file to the maintainer (send it in the
    session and paste it into the PR description, so it survives the container).
 3. Drop those commits from the branch before pushing, and push the rest as usual.
-4. Say in the PR that it needs the patch; Tim applies it to the PR branch locally with `git am`.
+4. Say in the PR that it needs the patch; the maintainer applies it to the PR branch locally with `git am`.
 
 Cloud sessions reach GitHub through `gh api` (REST) only; `gh pr` / `gh issue` (GraphQL) do not
 work there.

@@ -10,7 +10,7 @@ edit_uri: edit/main/docs/
 
 exclude_docs: |
   # The original build brief (formerly SPEC.md). Kept next to the explanation pages for
-  # contributors, but not published: it names the owner's people and homelab.
+  # contributors, but not published: it is a working brief, not documentation for operators.
   explanation/build-brief.md
 
 theme:

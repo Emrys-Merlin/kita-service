@@ -42,7 +42,7 @@ quadrant line (copy it from a page in the same folder).
 - **Only what is specific to kita-service.** Generic host setup (creating a VM, installing an OS,
   installing podman) is not documented here; pages start from a running machine and link to
   upstream docs where needed.
-- **Any operator, not one homelab.** Name tools from a particular setup only as examples next to
+- **Any operator, not one deployment.** Name tools from a particular setup only as examples next to
   the general case. Setup-specific steps belong in the PR description.
 
 ## Diagrams
