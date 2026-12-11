@@ -14,8 +14,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://emrys-merlin.github.io/kita-service/"
-Documentation = "https://emrys-merlin.github.io/kita-service/"
+Homepage = "https://github.com/Emrys-Merlin/kita-service"
+Documentation = "https://github.com/Emrys-Merlin/kita-service/tree/main/docs"
 Source = "https://github.com/Emrys-Merlin/kita-service"
 
 [project.scripts]

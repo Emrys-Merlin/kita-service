@@ -12,7 +12,8 @@ uv run --group docs zensical build --strict    # what CI runs; warnings fail
 ```
 
 The site source is `docs/`, its configuration and navigation are in `mkdocs.yml`. A new page
-must be added to `nav` there.
+must be added to `nav` there. Publishing the built site is a separate switch:
+[Publish the docs site](publish-docs.md).
 
 ## Pick the quadrant
 

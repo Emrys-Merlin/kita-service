@@ -59,9 +59,10 @@ The prek hook is installed in cloud sessions by `scripts/session-start.sh`.
 
 ## Docs
 
-The docs site (`docs/`, nav in `mkdocs.yml`, published to
-https://emrys-merlin.github.io/kita-service/) follows Diátaxis, with the same conventions as odin's
-(`docs/how-to/develop/write-docs.md`).
+The docs site (`docs/`, nav in `mkdocs.yml`) follows Diátaxis, with the same conventions as odin's
+(`docs/how-to/develop/write-docs.md`). CI builds it strictly. Publishing it to GitHub Pages is
+off (the repo is private) and is switched on by the repository variable `DOCS_PUBLISH`
+(`docs/how-to/develop/publish-docs.md`).
 
 - Every page is exactly one quadrant: `tutorials/`, `how-to/`, `reference/` or `explanation/`.
   Each page starts with its quadrant line.

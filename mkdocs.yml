@@ -3,6 +3,7 @@
 # docs/how-to/develop/write-docs.md.
 site_name: kita-service
 site_description: Weekly group post helper — a PDF from pCloud becomes one Telegram post
+# Where the site would live; publishing is off (docs/how-to/develop/publish-docs.md).
 site_url: https://emrys-merlin.github.io/kita-service/
 repo_url: https://github.com/Emrys-Merlin/kita-service
 repo_name: Emrys-Merlin/kita-service
@@ -85,6 +86,7 @@ nav:
           - Run locally: how-to/develop/run-locally.md
           - Release: how-to/develop/release.md
           - Write docs: how-to/develop/write-docs.md
+          - Publish the docs site: how-to/develop/publish-docs.md
   - Reference:
       - reference/index.md
       - CLI: reference/cli.md
