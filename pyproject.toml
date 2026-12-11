@@ -1,0 +1,82 @@
+[project]
+name = "kita-service"
+dynamic = ["version"]
+description = "Weekly group post helper: turns a PDF from pCloud into one Telegram post, ready to forward"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Tim Adler" }]
+requires-python = ">=3.14"
+# Runtime libraries are added by the issue that first needs them (httpx, pillow, …), so uv.lock
+# only ever holds what the code uses.
+dependencies = [
+    "tzdata>=2026.5",
+]
+
+[project.urls]
+Homepage = "https://emrys-merlin.github.io/kita-service/"
+Documentation = "https://emrys-merlin.github.io/kita-service/"
+Source = "https://github.com/Emrys-Merlin/kita-service"
+
+[project.scripts]
+kita-service = "kita_service:main"
+
+[dependency-groups]
+dev = [
+    "prek>=0.5.4",
+    "pytest>=9.1.1",
+    "ruff>=0.16.10",
+    "ty>=0.0.84",
+]
+# Docs site (`uv run --group docs zensical serve`). Zensical is pre-1.0: pinned exactly.
+docs = [
+    "zensical==0.0.71",
+]
+
+[build-system]
+requires = ["hatchling>=1.27", "hatch-vcs>=0.5"]
+build-backend = "hatchling.build"
+
+# The version comes from the latest `vX.Y.Z` git tag (see .github/workflows/release.yml). Without
+# git (container build) it comes from SETUPTOOLS_SCM_PRETEND_VERSION_FOR_KITA_SERVICE.
+[tool.hatch.version]
+source = "vcs"
+# Lets setuptools-scm match the per-package SETUPTOOLS_SCM_PRETEND_VERSION_FOR_KITA_SERVICE.
+raw-options = { dist_name = "kita-service" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kita_service"]
+
+[tool.uv]
+# Rebuild the project when a commit or tag changes the version, not only when pyproject.toml does.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { git = { commit = true, tags = true } },
+    { env = "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_KITA_SERVICE" },
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "RUF", # ruff-specific
+    "C90", # mccabe complexity (default max 10)
+    "BLE", # flake8-blind-except
+    "PT",  # flake8-pytest-style
+    "DTZ", # flake8-datetimez: no naive datetimes
+    "TRY400", # logger.exception rather than logger.error inside except
+]
+# German message texts may use the en dash and the multiplication sign.
+allowed-confusables = ["–", "×"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]

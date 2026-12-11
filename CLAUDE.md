@@ -1,0 +1,110 @@
+# CLAUDE.md
+
+kita-service (repo `kita-service`) is a weekly group post helper: once a week it takes a PDF from
+pCloud, renders its pages to images, optionally stamps them, and sends one Telegram post (page
+album + message + the PDF) to the operator's private chat, who forwards it by hand to a WhatsApp
+group and an iCloud shared album. Read `docs/explanation/decisions.md` (why it works this way, and
+why it never posts to WhatsApp or iCloud itself) and `docs/explanation/build-brief.md` (the
+original build brief) before starting an issue.
+
+The project is set up like its sibling [odin](https://github.com/Emrys-Merlin/odin); when in
+doubt about a convention (layout, release, docs, deployment), do what odin does.
+
+## Workflow
+
+- Work is tracked in GitHub issues (`gh api repos/Emrys-Merlin/kita-service/issues/<n>`;
+  milestone **MVP** for the first usable version). One issue per vertical slice; each issue is
+  self-contained so a cold Claude Code cloud session can pick it up. Work on exactly one issue per
+  session.
+- Changes land via PRs that Tim reviews; CI must be green.
+- Branch from `main`; any branch name is fine (cloud sessions use `claude/<slug>`). Open a PR with
+  `Closes #<n>`. Never push to `main`.
+- Things found outside the issue's scope: note them in the PR description or open a new issue —
+  do not fix them in the same PR.
+- If an issue's description turns out wrong or incomplete, say so in the PR rather than silently
+  deviating.
+- Open questions marked in an issue are made configurable, not guessed: ship a sensible default
+  in `config.example.toml` and say in the PR which default you chose.
+
+## Release
+
+Every merge to `main` is a release `vX.Y.Z` (git tag, GitHub Release, image on GHCR); the tag is
+the only source of the version. The bump comes from the PR's label — set at most one:
+
+| Label | Bump |
+|---|---|
+| *(none)* | minor (default) |
+| `release:major` | major — reserved for going live (`1.0.0`) and breaking changes after that |
+| `release:patch` | patch — hotfixes |
+| `release:none` | nothing released, no image pushed — docs-only, CI-only, … |
+
+Never create `v*` tags or edit `version` by hand; `.github/workflows/release.yml` does it.
+
+## Commands
+
+Everything goes through uv; do not use pip or ad-hoc venvs.
+
+- `uv sync` — install
+- `uv run pytest` — tests
+- `uv run prek run --all-files` — ruff (lint + format) and ty; the same check CI runs
+- `uv run --group docs zensical build --strict` — build the docs site; CI runs it too
+- `uv run kita-service --help` — the CLI
+
+Add a runtime dependency with `uv add <pkg>` (it updates `uv.lock`; commit both). The container
+needs `rclone` and `pdftoppm` (poppler-utils); locally, install them from your distribution to
+run the real pipeline — tests never need them.
+
+The prek hook is installed in cloud sessions by `scripts/session-start.sh`.
+
+## Docs
+
+The docs site (`docs/`, nav in `mkdocs.yml`, published to
+https://emrys-merlin.github.io/kita-service/) follows Diátaxis, with the same conventions as odin's
+(`docs/how-to/develop/write-docs.md`).
+
+- Every page is exactly one quadrant: `tutorials/`, `how-to/`, `reference/` or `explanation/`.
+  Each page starts with its quadrant line.
+- English. German message texts are quoted verbatim. Facts (CLI options, config keys, env vars,
+  defaults, placeholders) live once in `reference/`; other pages link there.
+- A PR that changes user-visible behaviour updates the matching docs page in the same PR.
+- Include repo files instead of copying them (`--8<-- "config.example.toml"`).
+- Write for any operator, not for the owner's homelab. Name tools from it only as examples next to
+  the general case. Homelab-specific steps belong in the PR description, not in `docs/`.
+
+## Design rules
+
+- The Telegram client, the clock, the PDF fetcher (rclone) and the page renderer (pdftoppm) are
+  interfaces. Tests use fakes and a fixed clock; no test may touch the network, the real time,
+  pCloud, rclone or a Telegram bot. (Calling the real `pdftoppm` binary is not allowed in tests
+  either; generate tiny PDFs/images in-process if a test needs them.)
+- The scheduler is a reconcile loop over (config, state, now) — never "sleep until Monday". Every
+  sent message is recorded in the state DB so nothing is sent twice, also after a retry or a
+  catch-up run. `--force` is the only way to send again.
+- Behaviour lives in the TOML config (`config.example.toml`, where every value shown is the
+  default); deployment values and secrets come from env vars (`EnvironmentFile`). Message texts
+  are config templates, not code.
+- Templates use odin's syntax: `{placeholder}`, `{{`/`}}` for literal braces, checked against the
+  allowed placeholders at load time (no Jinja2).
+- `--dry-run` runs every step and writes the result to a local folder, but sends nothing and
+  records nothing.
+- No secrets in the repo: the bot token, chat ID and rclone remote come from env vars; the
+  rclone config (with the pCloud OAuth token) lives on the data volume, writable, because rclone
+  rewrites it when it refreshes the token.
+- Out of scope, permanently: posting to WhatsApp, uploading to iCloud, interactive bot commands.
+
+## Environment
+
+Cloud sessions have no Telegram, pCloud or secrets. Anything that needs them (creating the bot,
+the rclone remote, deployment) is written as a tutorial or how-to in `docs/` for Tim to execute.
+
+Cloud sessions cannot push changes under `.github/workflows/` (the GitHub connection lacks the
+`workflow` scope, so GitHub refuses the push). Do not try. Instead:
+
+1. Commit the workflow change as its own commit(s), separate from everything else.
+2. Export it with `git format-patch` into a `.patch` file and hand that file to Tim (send it in the
+   session and paste it into the PR description, so it survives the container).
+3. Drop those commits from the branch before pushing, and push the rest as usual.
+4. Say in the PR that it needs the patch; Tim applies it to the PR branch locally with `git am`.
+
+Cloud sessions reach GitHub through `gh api` (REST) only; `gh pr` / `gh issue` (GraphQL) do not
+work there.

@@ -1,0 +1,97 @@
+# Docs site, built with Zensical (`uv run --group docs zensical serve`). Zensical reads this
+# MkDocs-format file, so Material for MkDocs could build it too. Conventions:
+# docs/how-to/develop/write-docs.md.
+site_name: kita-service
+site_description: Weekly group post helper — a PDF from pCloud becomes one Telegram post
+site_url: https://emrys-merlin.github.io/kita-service/
+repo_url: https://github.com/Emrys-Merlin/kita-service
+repo_name: Emrys-Merlin/kita-service
+edit_uri: edit/main/docs/
+
+exclude_docs: |
+  # The original build brief (formerly SPEC.md). Kept next to the explanation pages for
+  # contributors, but not published: it names the owner's people and homelab.
+  explanation/build-brief.md
+
+theme:
+  name: material
+  language: en
+  features:
+    - content.action.edit
+    - content.code.copy
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - navigation.path
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: lucide/sun-moon
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: amber
+      toggle:
+        icon: lucide/sun
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: amber
+      toggle:
+        icon: lucide/moon
+        name: Switch to system preference
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets:
+      # `--8<-- "config.example.toml"` includes repo files; a missing file fails the build.
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: index.md
+  - Tutorials:
+      - tutorials/index.md
+      - First deployment: tutorials/first-deployment.md
+  - How-to guides:
+      - how-to/index.md
+      - Develop:
+          - Run locally: how-to/develop/run-locally.md
+          - Release: how-to/develop/release.md
+          - Write docs: how-to/develop/write-docs.md
+  - Reference:
+      - reference/index.md
+      - CLI: reference/cli.md
+      - Configuration: reference/configuration.md
+      - Templates: reference/templates.md
+      - Deployment units: reference/deployment-units.md
+  - Explanation:
+      - explanation/index.md
+      - Decisions: explanation/decisions.md
+      - The weekly run: explanation/weekly-run.md

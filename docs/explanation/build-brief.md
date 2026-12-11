@@ -1,5 +1,10 @@
 # Weekly Group Post Helper — Build Brief
 
+> Formerly `SPEC.md` at the repo root: the brief the project was bootstrapped from. Kept as
+> written; it is not published on the docs site (see `exclude_docs` in `mkdocs.yml`). The
+> decisions it records are explained for any operator in [Decisions](decisions.md); the work it
+> describes is tracked in the GitHub issues of milestone MVP.
+
 ## Goal
 
 Once a week, a job on Sabrina's homelab takes a PDF from pCloud, prepares it, and sends her **one Telegram post**. From her iPhone she then forwards that post by hand:
