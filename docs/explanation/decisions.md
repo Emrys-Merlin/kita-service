@@ -1,0 +1,124 @@
+# Decisions
+
+**Explanation** — background and reasons, not steps.
+
+kita-service solves a small, recurring chore: once a week a PDF (a newsletter, a menu, a plan)
+appears in a cloud folder and has to reach a handful of people — most of them not technical — in
+a messenger group, and its pages should end up in a shared photo album. This page records how the
+project approaches that and, above all, what it deliberately does **not** do. The original brief
+it was built from is kept in the repository as
+[`docs/explanation/build-brief.md`](https://github.com/Emrys-Merlin/kita-service/blob/main/docs/explanation/build-brief.md)
+(not published on this site: it is a working brief, not documentation).
+
+## One Telegram post, forwarded by hand
+
+kita-service prepares everything and sends it as **one post to the operator's private Telegram
+chat**: the page images as an album with a short message, then the original PDF. The operator
+forwards that post from the phone — to the messenger group, and the images to the shared album
+via the share sheet. That takes about ten seconds a week.
+
+The alternative, posting to the final destinations automatically, does not hold up:
+
+| Destination | Why kita-service does not post there |
+|---|---|
+| WhatsApp group | The unofficial clients (Baileys, whatsmeow, WAHA and the like) break WhatsApp's terms of service and risk a ban of the number. The official Cloud API's group feature needs an Official Business Account and allows only a few participants. Ten seconds of forwarding is cheaper than either. |
+| iCloud shared album | There is no API that adds photos to a shared album. rclone's iCloud Photos support is read-only, and its trust token expires after 30 days. |
+| Mac-side automation (folder actions, Shortcuts on a Mac) | Needs an always-on Apple device, which is not assumed. |
+
+So both kinds of automated posting are permanently [out of scope](#out-of-scope), and a proposal
+that brings one back has to answer the points above first.
+
+## Telegram as the delivery channel
+
+The Telegram Bot API is a plain HTTPS API with no registration hoops: a bot from @BotFather and
+the operator's chat ID are enough. Its messages work with the iOS share sheet, which is what the
+manual forwarding needs. kita-service calls the API directly with `httpx` — no bot framework,
+because the bot does very little: it sends the post, and it understands exactly one command,
+[`/ingest`](#ingesting-a-pdf-from-the-phone).
+
+Telegram limits what "one post" can be:
+
+- A media group (album) holds **at most 10 items**.
+- **Photos and documents cannot be mixed** in one media group.
+- A caption is at most **1024 characters**.
+
+So a run sends the page images as albums of up to ten, with the message as the caption of the
+first image, and then the PDF as a separate document message (switchable, on by default).
+
+## Ingesting a PDF from the phone
+
+The weekly PDF does not always reach pCloud by itself: sometimes it arrives on the operator's
+phone first, as an e-mail attachment or a chat message. Then the operator sends it to the bot as a
+document with the caption `/ingest`. kita-service uploads it to pCloud — to the place where the
+weekly run would look for it — and sends the usual post back at once: album, message and PDF,
+ready to forward.
+
+- **pCloud stays the one archive.** The ingested file lands in the same folder as every other
+  week's file, so nothing exists only in a chat history, and the weekly run sees the file too.
+- **Nothing is sent twice.** The post for an ingested file is recorded in the state database like
+  a weekly one, under the file's SHA-256. When the weekly run later selects the same file, it
+  finds the post and sends nothing.
+- **Only the operator.** A Telegram bot can be found and messaged by anyone. kita-service acts
+  only on messages from the configured chat and ignores everyone else without answering.
+- **Long polling, not a webhook.** kita-service asks Telegram for new messages (`getUpdates`)
+  from inside its loop. A webhook would need a public HTTPS endpoint into the host; polling needs
+  no open port.
+
+Telegram lets a bot download files of at most 20 MB, so a larger PDF has to reach pCloud another
+way.
+
+## pCloud through rclone
+
+The PDFs already arrive in pCloud, and rclone already talks to it. kita-service calls `rclone`
+rather than the pCloud API — to fetch this week's file and to upload an ingested one — so another storage backend is a different rclone remote, not new
+code. rclone refreshes the pCloud OAuth token by itself and **writes it back to its config file**;
+that file therefore lives on the writable data volume, never on a read-only mount.
+
+Which file is "this week's" is not fixed: a folder per ISO week, the newest file in a folder and a
+filename pattern are all plausible. The rule is a configurable choice.
+
+## A long-running service with a reconcile loop
+
+kita-service runs the same way as its sibling project odin: one rootless podman container,
+started by a systemd Quadlet unit, that stays up and checks on every tick what is due, given the
+config, the state database and the current time. It never "sleeps until Monday". The reasons:
+
+- **Catch-up.** If the host was off at the scheduled time, the next tick sees that this week's
+  post is still missing and sends it — within a configurable grace period, so a week-old post is
+  not sent out of the blue.
+- **Exactly once.** Every sent message is recorded in the state database, together with the
+  source file's identity. A retry, a restart or a catch-up never sends the same thing twice; a
+  run that failed halfway continues where it stopped.
+- **Safe updates.** The container has a health endpoint and the unit uses `Notify=healthy`, so
+  `podman auto-update` can roll back an image that starts but cannot work. A one-shot timer job
+  would only fail at its next run, a week later.
+
+A systemd `.timer` with `Persistent=true` was the first idea and would also catch up missed runs,
+but it gives none of the health-checked rollback and needs its own idempotency anyway.
+
+## Templates are Jinja2
+
+The message text, the stamp and the file names are templates in the config, so they can change
+without a release. They are [Jinja2](https://jinja.palletsprojects.com/) templates: the syntax is
+widely known, and conditions (`{% if pages > 10 %}`) and filters come for free. Two rules keep a
+typo from surfacing only on the next Monday: every template is checked when the config loads, and
+a variable a template cannot use is an error then, not an empty string later. The
+[templates reference](../reference/templates.md) lists the variables.
+
+## Configuration and secrets
+
+What kita-service does — schedule, timezone, message template, stamp, whether to send the PDF,
+the file-selection rule — lives in a TOML config file. Where it does it and with which
+credentials — bot token, chat ID, rclone remote and path — comes from environment variables in an
+`EnvironmentFile`. Nothing secret is in the repository.
+
+Several details were open when the project started and are configurable instead of guessed: the
+file-selection rule, the stamp's text and placement, the day and time of the weekly run, and the
+message text.
+
+## Out of scope
+
+- Any automated posting to WhatsApp (no WAHA, Baileys, whatsmeow or Cloud API).
+- Any upload to iCloud (Drive or Photos).
+- A general chat bot. The bot knows `/ingest` and a help text; it does not answer anyone but the
+  configured chat.

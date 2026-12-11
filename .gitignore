@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# uv / venv
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local runtime data
+*.sqlite
+*.sqlite3
+*.db
+.env
+
+# Docs build output
+site/
+
+# Local runs: dry-run output, fetched PDFs, rclone credentials
+out/
+*.pdf
+rclone.conf
