@@ -9,6 +9,8 @@ stamps them, and sends **one Telegram post** to a private chat: the page images 
 a short message, followed by the original PDF. From the phone, that post is then forwarded by
 hand to a messenger group and to a shared photo album — kita-service deliberately does not post
 there itself ([why](https://emrys-merlin.github.io/kita-service/explanation/decisions/)).
+A PDF that arrives on the phone first can be sent to the bot with `/ingest`: kita-service uploads
+it to pCloud and sends the post back right away.
 
 > **Status:** bootstrap. The pipeline is being built issue by issue on the
 > [MVP milestone](https://github.com/Emrys-Merlin/kita-service/milestones).

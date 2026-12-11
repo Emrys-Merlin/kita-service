@@ -4,6 +4,11 @@
 > written; it is not published on the docs site (see `exclude_docs` in `mkdocs.yml`). The
 > decisions it records are explained for any operator in [Decisions](decisions.md); the work it
 > describes is tracked in the GitHub issues of milestone MVP.
+>
+> Changed by the owner after the brief, in the bootstrap PR (#10): templates are **Jinja2**, not
+> odin's `{placeholder}` syntax; and the bot gets one command, **`/ingest`**, which uploads a PDF
+> sent to the bot to pCloud and sends the post back (issues #11 and #12). The "Interactive bot
+> commands" line under "Out of scope" below is superseded by that.
 
 ## Goal
 

@@ -40,3 +40,25 @@ flowchart TD
 
 `--dry-run` runs steps 1–4 and writes the images and the message to a local folder instead of
 sending them.
+
+## Ingest: the same run, started from the phone
+
+When the operator sends a PDF to the bot with the caption `/ingest`
+([why](decisions.md#ingesting-a-pdf-from-the-phone)), the service runs the same steps with a
+different start:
+
+```mermaid
+flowchart TD
+  poll[Poll Telegram for new messages] --> who{From the configured chat?}
+  who -- no --> ignore[Ignore, no answer]
+  who -- yes --> dl[Download the PDF from Telegram]
+  dl --> seen{Already sent?<br>source hash in state}
+  seen -- yes --> told[Answer: already sent on …]
+  seen -- no --> up[Upload it to pCloud with rclone,<br>where the weekly run looks]
+  up --> steps[Steps 2–6 above: render, stamp,<br>message, send, record]
+```
+
+The post is recorded for the current week, exactly like a weekly one. So when the weekly run
+selects the same file later, it finds the post and sends nothing; and if this week's post is
+already out, the scheduled run does not run again. A failure is reported in the chat as an answer
+to the `/ingest` message.

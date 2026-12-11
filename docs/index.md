@@ -9,6 +9,10 @@ From the phone, the operator then forwards that post by hand to a messenger grou
 images to a shared photo album. kita-service never posts there itself —
 [Decisions](explanation/decisions.md) explains why.
 
+When a PDF reaches the phone before it reaches pCloud, the operator sends it to the bot with
+`/ingest`: kita-service uploads it to pCloud and sends the post back right away
+([how it works](explanation/weekly-run.md#ingest-the-same-run-started-from-the-phone)).
+
 ```mermaid
 flowchart LR
   pcloud[(pCloud)] -- rclone --> fetch[Fetch this week's PDF]

@@ -3,7 +3,8 @@
 kita-service (repo `kita-service`) is a weekly group post helper: once a week it takes a PDF from
 pCloud, renders its pages to images, optionally stamps them, and sends one Telegram post (page
 album + message + the PDF) to the operator's private chat, who forwards it by hand to a WhatsApp
-group and an iCloud shared album. Read `docs/explanation/decisions.md` (why it works this way, and
+group and an iCloud shared album. The operator can also send a PDF to the bot with `/ingest`:
+kita-service uploads it to pCloud and sends the same post back right away. Read `docs/explanation/decisions.md` (why it works this way, and
 why it never posts to WhatsApp or iCloud itself) and `docs/explanation/build-brief.md` (the
 original build brief) before starting an issue.
 
@@ -73,9 +74,9 @@ https://emrys-merlin.github.io/kita-service/) follows Diátaxis, with the same c
 
 ## Design rules
 
-- The Telegram client, the clock, the PDF fetcher (rclone) and the page renderer (pdftoppm) are
-  interfaces. Tests use fakes and a fixed clock; no test may touch the network, the real time,
-  pCloud, rclone or a Telegram bot. (Calling the real `pdftoppm` binary is not allowed in tests
+- The Telegram client (sending and receiving), the clock, the PDF source (rclone: list, fetch,
+  upload) and the page renderer (pdftoppm) are interfaces. Tests use fakes and a fixed clock; no
+  test may touch the network, the real time, pCloud, rclone or a Telegram bot. (Calling the real `pdftoppm` binary is not allowed in tests
   either; generate tiny PDFs/images in-process if a test needs them.)
 - The scheduler is a reconcile loop over (config, state, now) — never "sleep until Monday". Every
   sent message is recorded in the state DB so nothing is sent twice, also after a retry or a
@@ -83,14 +84,22 @@ https://emrys-merlin.github.io/kita-service/) follows Diátaxis, with the same c
 - Behaviour lives in the TOML config (`config.example.toml`, where every value shown is the
   default); deployment values and secrets come from env vars (`EnvironmentFile`). Message texts
   are config templates, not code.
-- Templates use odin's syntax: `{placeholder}`, `{{`/`}}` for literal braces, checked against the
-  allowed placeholders at load time (no Jinja2).
+- Templates are Jinja2 (`{{ date }}`, `{% if pages > 10 %}…{% endif %}`), rendered in a sandboxed
+  environment with `StrictUndefined` and no autoescaping. Every template is parsed when the config
+  loads, and a variable outside that template's documented set is a `ConfigError` (use
+  `jinja2.meta.find_undeclared_variables`). The variables live in one table in
+  `src/kita_service/templates.py`, shared by all templates, and in `docs/reference/templates.md`.
+- The bot reads only what it must: it long-polls `getUpdates` (no webhook, no inbound port), acts
+  only on messages from `TELEGRAM_CHAT_ID` and ignores everyone else without answering. Every
+  handled update is recorded in the state DB, so a restart never handles one twice.
 - `--dry-run` runs every step and writes the result to a local folder, but sends nothing and
   records nothing.
 - No secrets in the repo: the bot token, chat ID and rclone remote come from env vars; the
   rclone config (with the pCloud OAuth token) lives on the data volume, writable, because rclone
   rewrites it when it refreshes the token.
-- Out of scope, permanently: posting to WhatsApp, uploading to iCloud, interactive bot commands.
+- Out of scope, permanently: posting to WhatsApp, uploading to iCloud, a general chat bot. The
+  bot knows `/ingest` (and the `/start`/`/help` text that explains it); a new command needs its own
+  issue that says why.
 
 ## Environment
 

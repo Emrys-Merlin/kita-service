@@ -3,6 +3,11 @@
 **Reference** — exact facts to look up.
 
 !!! note "Not written yet"
-    The message template and the stamp text arrive with [#4](https://github.com/Emrys-Merlin/kita-service/issues/4) and [#3](https://github.com/Emrys-Merlin/kita-service/issues/3). Both use the same syntax as
-    odin's templates: `{placeholder}` is replaced, `{{` and `}}` write literal braces, and an
-    unknown placeholder is an error when the config is loaded.
+    The templates arrive with their issues: the file-selection names with
+    [#2](https://github.com/Emrys-Merlin/kita-service/issues/2), the stamp text with
+    [#3](https://github.com/Emrys-Merlin/kita-service/issues/3), the message with
+    [#4](https://github.com/Emrys-Merlin/kita-service/issues/4) and the error message with
+    [#7](https://github.com/Emrys-Merlin/kita-service/issues/7). All of them are
+    [Jinja2](https://jinja.palletsprojects.com/en/stable/templates/) templates (`{{ date }}`,
+    `{% if pages > 10 %}…{% endif %}`). A variable a template cannot use is an error when the
+    config is loaded, not an empty string at run time.

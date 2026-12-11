@@ -33,7 +33,8 @@ that brings one back has to answer the points above first.
 The Telegram Bot API is a plain HTTPS API with no registration hoops: a bot from @BotFather and
 the operator's chat ID are enough. Its messages work with the iOS share sheet, which is what the
 manual forwarding needs. kita-service calls the API directly with `httpx` — no bot framework,
-because the bot only sends; it never reads or answers messages.
+because the bot does very little: it sends the post, and it understands exactly one command,
+[`/ingest`](#ingesting-a-pdf-from-the-phone).
 
 Telegram limits what "one post" can be:
 
@@ -44,10 +45,32 @@ Telegram limits what "one post" can be:
 So a run sends the page images as albums of up to ten, with the message as the caption of the
 first image, and then the PDF as a separate document message (switchable, on by default).
 
+## Ingesting a PDF from the phone
+
+The weekly PDF does not always reach pCloud by itself: sometimes it arrives on the operator's
+phone first, as an e-mail attachment or a chat message. Then the operator sends it to the bot as a
+document with the caption `/ingest`. kita-service uploads it to pCloud — to the place where the
+weekly run would look for it — and sends the usual post back at once: album, message and PDF,
+ready to forward.
+
+- **pCloud stays the one archive.** The ingested file lands in the same folder as every other
+  week's file, so nothing exists only in a chat history, and the weekly run sees the file too.
+- **Nothing is sent twice.** The post for an ingested file is recorded in the state database like
+  a weekly one, under the file's SHA-256. When the weekly run later selects the same file, it
+  finds the post and sends nothing.
+- **Only the operator.** A Telegram bot can be found and messaged by anyone. kita-service acts
+  only on messages from the configured chat and ignores everyone else without answering.
+- **Long polling, not a webhook.** kita-service asks Telegram for new messages (`getUpdates`)
+  from inside its loop. A webhook would need a public HTTPS endpoint into the host; polling needs
+  no open port.
+
+Telegram lets a bot download files of at most 20 MB, so a larger PDF has to reach pCloud another
+way.
+
 ## pCloud through rclone
 
 The PDFs already arrive in pCloud, and rclone already talks to it. kita-service calls `rclone`
-rather than the pCloud API, so another storage backend is a different rclone remote, not new
+rather than the pCloud API — to fetch this week's file and to upload an ingested one — so another storage backend is a different rclone remote, not new
 code. rclone refreshes the pCloud OAuth token by itself and **writes it back to its config file**;
 that file therefore lives on the writable data volume, never on a read-only mount.
 
@@ -73,6 +96,15 @@ config, the state database and the current time. It never "sleeps until Monday".
 A systemd `.timer` with `Persistent=true` was the first idea and would also catch up missed runs,
 but it gives none of the health-checked rollback and needs its own idempotency anyway.
 
+## Templates are Jinja2
+
+The message text, the stamp and the file names are templates in the config, so they can change
+without a release. They are [Jinja2](https://jinja.palletsprojects.com/) templates: the syntax is
+widely known, and conditions (`{% if pages > 10 %}`) and filters come for free. Two rules keep a
+typo from surfacing only on the next Monday: every template is checked when the config loads, and
+a variable a template cannot use is an error then, not an empty string later. The
+[templates reference](../reference/templates.md) lists the variables.
+
 ## Configuration and secrets
 
 What kita-service does — schedule, timezone, message template, stamp, whether to send the PDF,
@@ -88,4 +120,5 @@ message text.
 
 - Any automated posting to WhatsApp (no WAHA, Baileys, whatsmeow or Cloud API).
 - Any upload to iCloud (Drive or Photos).
-- Interactive bot commands. The bot only sends.
+- A general chat bot. The bot knows `/ingest` and a help text; it does not answer anyone but the
+  configured chat.
