@@ -1,10 +1,16 @@
+import hashlib
+import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
-from fakes import FakeRenderer
+from fakes import FakeRenderer, FakeSource
 
 from kita_service.cli import main
+from kita_service.clock import FixedClock
 from kita_service.render import RenderError
+from kita_service.source import RcloneSource, RemoteFiles, SourceError
 
 EXAMPLE = (Path(__file__).parent.parent / "config.example.toml").read_text()
 
@@ -48,12 +54,6 @@ def test_once_without_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert "not implemented" in capsys.readouterr().err
 
 
-def test_dry_run_needs_pdf() -> None:
-    with pytest.raises(SystemExit) as e:
-        main(["once", "--dry-run"], {}, FakeRenderer())
-    assert e.value.code == 2
-
-
 def test_missing_pdf(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["once", "--dry-run", "--pdf", "nope.pdf"], {}, FakeRenderer()) == 2
     assert "nope.pdf" in capsys.readouterr().err
@@ -71,6 +71,7 @@ def test_check_config_ok(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Config OK: config.toml" in out
     assert "Europe/Berlin" in out
     assert "150 dpi" in out
+    assert "Source: files matching '*.pdf' in (KITA_RCLONE_REMOTE not set)" in out
     assert "Log level: INFO" in out
 
 
@@ -104,3 +105,137 @@ def test_render_failure(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, Failing()) == 1
     assert "render: pdftoppm failed" in capsys.readouterr().err
+
+
+NOW = datetime(2026, 12, 14, 18, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+CLOCK = FixedClock(NOW)
+
+
+def remote_env(workdir: Path) -> dict[str, str]:
+    return {
+        "KITA_RCLONE_REMOTE": "pcloud:",
+        "KITA_RCLONE_PATH": "Kita",
+        "KITA_WORK_DIR": str(workdir / "work"),
+    }
+
+
+def test_dry_run_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = FakeSource()
+    source.add("old.pdf", NOW - timedelta(days=30))
+    source.add("notes.txt", NOW)
+    newer = source.add("KW50.pdf", NOW - timedelta(hours=1), b"second")
+    older = source.add("Plan.PDF", NOW - timedelta(days=2), b"first")
+    renderer = FakeRenderer(pages=2)
+    code = main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK)
+    assert code == 0
+    out = capsys.readouterr().out
+    assert source.copied == [older, newer]
+    assert "Dry run: 2 file(s) on the remote" in out
+    assert "Fetched Plan.PDF (5 bytes, modified 2026-12-12 18:00 CET)" in out
+    assert f"sha256 {hashlib.sha256(b'first').hexdigest()}" in out
+    assert f"sha256 {hashlib.sha256(b'second').hexdigest()}" in out
+    assert out.index("Plan.PDF") < out.index("KW50.pdf")
+    assert (workdir / "work" / "Plan.PDF").read_bytes() == b"first"
+    assert (workdir / "out" / "Plan" / "page-2.jpg").is_file()
+    assert (workdir / "out" / "KW50" / "page-1.jpg").is_file()
+    assert [call[0] for call in renderer.calls] == [
+        workdir / "work" / "Plan.PDF",
+        workdir / "work" / "KW50.pdf",
+    ]
+
+
+def test_dry_run_same_stem_gets_own_folder(workdir: Path) -> None:
+    source = FakeSource()
+    source.add("plan.pdf", NOW - timedelta(days=2))
+    source.add("Plan.PDF", NOW - timedelta(days=1))
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    assert (workdir / "out" / "plan" / "page-1.jpg").is_file()
+    assert (workdir / "out" / "Plan-2" / "page-1.jpg").is_file()
+
+
+def test_dry_run_nothing_on_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = FakeSource()
+    source.add("old.pdf", NOW - timedelta(days=15))
+    renderer = FakeRenderer()
+    assert main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK) == 1
+    assert "no file matching '*.pdf' modified in the last 14 day(s)" in capsys.readouterr().err
+    assert renderer.calls == []
+
+
+def test_dry_run_pdf_skips_remote(workdir: Path) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW)
+    assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, FakeRenderer(1), source, CLOCK) == 0
+    assert source.copied == []
+    assert (workdir / "out" / "page-1.jpg").is_file()
+
+
+def test_dry_run_without_remote_env(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["once", "--dry-run"], {}, FakeRenderer(), None, CLOCK) == 2
+    assert "KITA_RCLONE_REMOTE" in capsys.readouterr().err
+
+
+def test_dry_run_rclone_failure(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    class Broken(FakeSource):
+        def list(self, folder: str = "") -> RemoteFiles:
+            raise SourceError("list: rclone failed with exit code 3: directory not found")
+
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(), Broken(), CLOCK) == 1
+    assert "directory not found" in capsys.readouterr().err
+
+
+def test_dry_run_real_rclone_source_with_fake_runner(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[list[str]] = []
+    lsjson = (
+        '[{"Path":"a.pdf","Name":"a.pdf","Size":3,'
+        '"ModTime":"2026-12-14T10:00:00.123456789Z","IsDir":false}]'
+    )
+
+    def runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if cmd[1] == "copyto":
+            Path(cmd[3]).write_bytes(b"pdf")
+        return subprocess.CompletedProcess(cmd, 0, stdout=lsjson, stderr="")
+
+    original = RcloneSource.__init__
+
+    def init(self: RcloneSource, remote: str, path: str, runner_: object = None) -> None:
+        original(self, remote, path, runner)
+
+    monkeypatch.setattr(RcloneSource, "__init__", init)
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), None, CLOCK) == 0
+    assert calls == [
+        ["rclone", "lsjson", "--files-only", "pcloud:Kita"],
+        ["rclone", "copyto", "pcloud:Kita/a.pdf", str(workdir / "work" / "a.pdf")],
+    ]
+    assert "modified 2026-12-14 11:00 CET" in capsys.readouterr().out
+
+
+def test_check_config_source(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-config"], remote_env(workdir), None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert (
+        "Source: files matching '*.pdf' in pcloud:Kita, modified since 2026-11-30 18:00 CET "
+        "(14 day(s))"
+    ) in out
+
+
+def test_check_config_source_any_age(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text("[source]\nmax_age_days = 0\n")
+    assert main(["check-config"], remote_env(workdir), None, None, CLOCK) == 0
+    assert "in pcloud:Kita, any age" in capsys.readouterr().out
+
+
+def test_check_config_bad_source_rule(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text('[source]\nrule = "newest"\n')
+    assert main(["check-config"], {}) == 2
+    assert "source.rule" in capsys.readouterr().err
+
+
+def test_utc_clock_ok(workdir: Path) -> None:
+    source = FakeSource()
+    source.add("a.pdf", datetime(2026, 12, 14, 12, tzinfo=UTC))
+    clock = FixedClock(datetime(2026, 12, 14, 13, tzinfo=UTC))
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, clock) == 0

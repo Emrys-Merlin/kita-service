@@ -6,11 +6,15 @@ import pytest
 from kita_service.config import (
     Config,
     ConfigError,
+    RcloneLocation,
     RenderConfig,
+    SourceConfig,
     config_path,
     load_config,
     log_level,
     parse_config,
+    rclone_location,
+    work_dir,
 )
 
 ROOT = Path(__file__).parent.parent
@@ -18,7 +22,11 @@ ROOT = Path(__file__).parent.parent
 
 def test_defaults() -> None:
     config = parse_config({})
-    assert config == Config(timezone=ZoneInfo("Europe/Berlin"), render=RenderConfig(150, 90))
+    assert config == Config(
+        timezone=ZoneInfo("Europe/Berlin"),
+        render=RenderConfig(150, 90),
+        source=SourceConfig("*.pdf", 14),
+    )
 
 
 def test_example_file_equals_defaults() -> None:
@@ -102,3 +110,48 @@ def test_log_level() -> None:
     assert log_level({"KITA_LOG_LEVEL": "debug"}) == "DEBUG"
     with pytest.raises(ConfigError, match="KITA_LOG_LEVEL"):
         log_level({"KITA_LOG_LEVEL": "loud"})
+
+
+def test_source_values() -> None:
+    config = parse_config({"source": {"pattern": "Wochenplan_*.pdf", "max_age_days": 0}})
+    assert config.source == SourceConfig("Wochenplan_*.pdf", 0)
+
+
+@pytest.mark.parametrize(
+    ("source", "match"),
+    [
+        ({"rule": "newest"}, "source.rule"),
+        ({"pattern": ""}, "source.pattern"),
+        ({"pattern": 3}, "source.pattern"),
+        ({"pattern": "sub/*.pdf"}, "source.pattern"),
+        ({"max_age_days": -1}, "source.max_age_days"),
+        ({"max_age_days": 4000}, "source.max_age_days"),
+        ({"max_age_days": "7"}, "source.max_age_days"),
+        ({"max_age_days": True}, "source.max_age_days"),
+    ],
+)
+def test_source_invalid(source: dict, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"source": source})
+
+
+def test_source_not_a_table() -> None:
+    with pytest.raises(ConfigError, match="source"):
+        parse_config({"source": "newest"})
+
+
+def test_rclone_location() -> None:
+    env = {"KITA_RCLONE_REMOTE": " pcloud: ", "KITA_RCLONE_PATH": "Kita/Plan"}
+    assert rclone_location(env) == RcloneLocation("pcloud:", "Kita/Plan")
+    assert rclone_location({"KITA_RCLONE_REMOTE": "pcloud:"}).path == ""
+
+
+@pytest.mark.parametrize("env", [{}, {"KITA_RCLONE_REMOTE": "  "}])
+def test_rclone_remote_required(env: dict) -> None:
+    with pytest.raises(ConfigError, match="KITA_RCLONE_REMOTE"):
+        rclone_location(env)
+
+
+def test_work_dir(tmp_path: Path) -> None:
+    assert work_dir({"KITA_WORK_DIR": str(tmp_path)}) == tmp_path
+    assert work_dir({}).parts[-2:] == ("kita-service", "work")

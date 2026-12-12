@@ -2,15 +2,19 @@
 
 **Explanation** — background and reasons, not steps.
 
-One run turns this week's PDF into one Telegram post. The steps below are the plan the MVP
-issues implement; each step links to its reference page once it exists.
+One run turns every new PDF in the pCloud folder into one Telegram post each. The steps below are
+the plan the MVP issues implement; each step links to its reference page once it exists.
 
 ```mermaid
 flowchart TD
   due{Due? config + state + now} -- no --> wait[Wait for the next tick]
-  due -- yes --> fetch[1. Fetch this week's PDF with rclone]
-  fetch --> seen{Already sent?<br>source hash in state}
-  seen -- yes --> done[Nothing to do]
+  due -- yes --> fetch[1. Fetch every new PDF with rclone]
+  fetch --> any{Any new file?}
+  any -- no --> ingested{Something ingested<br>this week?}
+  ingested -- yes --> done[Nothing to do]
+  ingested -- no --> notice[Short notice to the chat]
+  any -- "yes: for each file, oldest first" --> seen{Already sent?<br>source hash in state}
+  seen -- yes --> skip[Skip it]
   seen -- no --> render[2. Render pages: pdftoppm, one JPEG per page]
   render --> stamp[3. Stamp, optional: text overlay with Pillow]
   stamp --> text[4. Render the message template]
@@ -21,9 +25,12 @@ flowchart TD
   send -. failure .-> error
 ```
 
-1. **Fetch.** rclone copies this week's file from the configured remote into a work folder.
-   *Which* file is this week's is a configurable rule: for example the newest file in a folder,
-   a folder per ISO week, or a filename pattern.
+1. **Fetch.** rclone lists the configured folder and copies every new file into a work folder:
+   files whose name matches a pattern, modified within an age limit and not seen by an earlier
+   run ([file selection](../reference/configuration.md#file-selection)). Each file becomes its own
+   post, oldest first; a file whose SHA-256 was already posted — an ingested one, for example — is
+   skipped. If there is no new file and nothing was ingested this week, the operator gets one short
+   notice ("Diese Woche keine neue PDF gefunden.", a template).
 2. **Render.** `pdftoppm` turns every page into a JPEG (150 dpi by default).
 3. **Stamp.** Optionally, a short text — such as the date or the week — is drawn onto the first
    page or every page. The text is a template; the stamp can be switched off.
@@ -32,14 +39,14 @@ flowchart TD
 5. **Send.** The images go out as Telegram albums of at most ten, with the message as the
    caption of the first image; the original PDF follows as a document (switchable). See
    [Decisions](decisions.md#telegram-as-the-delivery-channel) for Telegram's limits.
-6. **State.** The source file's identity and every sent message are recorded, so a retry, a
+6. **State.** Each source file's identity and every sent message are recorded, so a retry, a
    restart or a catch-up run never sends the same thing twice and a half-finished run continues
    where it stopped.
-7. **Errors.** If the file is missing or a step fails, the operator gets a short Telegram message
-   and the failure is logged; the run is tried again later.
+7. **Errors.** If a step fails, the operator gets a short Telegram message and the failure is
+   logged; the run is tried again later.
 
 `--dry-run` runs steps 1–4 and writes the images and the message to a local folder instead of
-sending them.
+sending them ([CLI reference](../reference/cli.md#once)).
 
 ## Ingest: the same run, started from the phone
 
@@ -54,11 +61,13 @@ flowchart TD
   who -- yes --> dl[Download the PDF from Telegram]
   dl --> seen{Already sent?<br>source hash in state}
   seen -- yes --> told[Answer: already sent on …]
-  seen -- no --> up[Upload it to pCloud with rclone,<br>where the weekly run looks]
+  seen -- no --> up[Upload it to the pCloud base folder with rclone,<br>as 2026-KW50_name.pdf]
   up --> steps[Steps 2–6 above: render, stamp,<br>message, send, record]
 ```
 
-The post is recorded for the current week, exactly like a weekly one. So when the weekly run
-selects the same file later, it finds the post and sends nothing; and if this week's post is
-already out, the scheduled run does not run again. A failure is reported in the chat as an answer
-to the `/ingest` message.
+The file is stored in the base folder under a name that starts with the calendar week
+(`2026-KW50_<original name>.pdf`, with a counter on a name clash; nothing is overwritten). The post
+is recorded under the file's SHA-256, exactly like a weekly one. So when the weekly check later
+finds the stored file in the folder, it sees that its hash was already posted and skips it; and
+because something was ingested that week, it sends no "no new PDF" notice either. A failure is
+reported in the chat as an answer to the `/ingest` message.

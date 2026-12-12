@@ -9,3 +9,12 @@ timezone = "Europe/Berlin"
 dpi = 150
 # JPEG quality of the page images, 1-100.
 jpeg_quality = 90
+
+[source]
+# Files in the remote folder (KITA_RCLONE_PATH on KITA_RCLONE_REMOTE) that a run considers,
+# oldest first: names matching this glob, ignoring upper/lower case. Subfolders are not searched.
+pattern = "*.pdf"
+# Ignore files modified more than this many days ago, so a first run over an old archive does not
+# post years of PDFs. Keep it above one week plus a catch-up delay, or a file uploaded just after
+# one weekly check is too old by the next. 0 means no limit.
+max_age_days = 14
