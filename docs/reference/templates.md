@@ -2,15 +2,90 @@
 
 **Reference** — exact facts to look up.
 
-!!! note "Not written yet"
-    The templates arrive with their issues: the stamp text with
-    [#3](https://github.com/Emrys-Merlin/kita-service/issues/3), the message with
-    [#4](https://github.com/Emrys-Merlin/kita-service/issues/4), the error message and the
-    "no new PDF this week" notice with
-    [#7](https://github.com/Emrys-Merlin/kita-service/issues/7), and the file name an ingested
-    PDF is stored under (`2026-KW50_<original name>.pdf` by default) with
-    [#11](https://github.com/Emrys-Merlin/kita-service/issues/11). The file selection uses no
-    template. All templates are
-    [Jinja2](https://jinja.palletsprojects.com/en/stable/templates/) templates (`{{ date }}`,
-    `{% if pages > 10 %}…{% endif %}`). A variable a template cannot use is an error when the
-    config is loaded, not an empty string at run time.
+Texts that kita-service writes are templates in the [config file](configuration.md#config-file),
+so they can change without a release. So far there is one:
+
+| Key | Text | Variables |
+|---|---|---|
+| [`message.template`](configuration.md#message) | The post's text: the caption of the first page image. | all [shared variables](#variables) |
+
+The stamp ([#3](https://github.com/Emrys-Merlin/kita-service/issues/3)), the error message and
+the "no new PDF this week" notice ([#7](https://github.com/Emrys-Merlin/kita-service/issues/7))
+and the file name an ingested PDF is stored under
+([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)) arrive with their issues. Each
+template allows its own set of variables, drawn from the one table [below](#variables); the
+stamp, for example, will also get `page`, which the message does not.
+
+## Syntax
+
+Templates are [Jinja2](https://jinja.palletsprojects.com/en/stable/templates/) templates:
+
+- `{{ date }}` inserts a variable.
+- `{% if pages > 10 %}…{% endif %}` is a condition; `{% for %}` loops work too.
+- `{{ file_name | upper }}` applies a [filter](https://jinja.palletsprojects.com/en/stable/templates/#builtin-filters).
+- `{{ now.strftime('%A') }}` formats the current time any way Python's
+  [`strftime`](https://docs.python.org/3/library/datetime.html#format-codes) can (names of days
+  and months are English).
+
+The result is plain text: no HTML escaping, no Markdown. Leading and trailing whitespace of the
+result is removed. A line that holds only a `{% … %}` tag leaves no empty line behind (Jinja2's
+`trim_blocks` and `lstrip_blocks` are on). A multi-line text is a multi-line TOML string:
+
+```toml
+[message]
+template = """
+Wochenplan KW {{ iso_week }}
+{% if note %}
+{{ note }}
+{% endif %}
+{{ pages }} Seiten, Stand {{ date }}
+"""
+```
+
+Templates run in Jinja2's sandbox: reaching into Python internals (`{{ now.__class__ }}`) is an
+error.
+
+## Checks when the config loads
+
+Every template is checked when the config is loaded, so `check-config` and every command fail with
+a configuration error (exit code 2) that names the key, for example `message.template`, if
+
+- the template has a syntax error (`{{ date `; the message names the line),
+- it uses a variable that this template does not allow (a typo such as `{{ datum }}`), or
+- rendering it with the [example values](#variables) fails, or gives a text longer than the
+  template allows.
+
+A template that passes these checks can still fail on real values (a long file name, a branch of
+an `{% if %}` the example values do not take). Then the run fails with an error naming the key
+(exit code 1) before anything is sent.
+
+## Variables
+
+All values are computed for the current time in the config's
+[`timezone`](configuration.md#config-file). The *Example* column holds the example values: the
+load-time check renders with all of them (14 December 2026, 18:00); the `check-config` preview
+uses the current time instead and the examples for `file_name`, `pages` and `note`.
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `date` | text | The date, `DD.MM.YYYY`. | `14.12.2026` |
+| `now` | datetime | The current time, timezone-aware, for custom formats with `now.strftime(…)`. | |
+| `iso_week` | text | The ISO calendar week, two digits (`07`). | `51` |
+| `iso_year` | number | The year the ISO week belongs to; differs from `year` around New Year (1 January 2027 is in week 53 of 2026). | `2026` |
+| `year` | number | The calendar year. | `2026` |
+| `month` | text | The month, two digits (`07`). | `12` |
+| `day` | text | The day of the month, two digits (`07`). | `14` |
+| `file_name` | text | The PDF's file name without the extension. Tells several posts in one week apart. | `Wochenplan KW51` |
+| `pages` | number | The PDF's page count. | `4` |
+| `note` | text | A short text the operator gives with the PDF: `/ingest <text>` ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) or `kita-service ingest --note TEXT` ([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)). Empty when none is given, and for now always empty, also for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
+
+`iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
+`now.isocalendar().week`, `now.month` or `now.day`.
+
+## Length limit
+
+Telegram allows at most **1024 characters** in a caption, so `message.template` must render to
+at most that. Characters are counted the way Telegram counts them, in UTF-16 code units: most
+emoji count as two. Nothing is ever cut off: a template whose example text is too long is a
+configuration error, and a text that is too long at run time fails the run before anything is
+sent.

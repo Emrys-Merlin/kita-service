@@ -26,9 +26,9 @@ Run the pipeline once.
 
 | Option | Effect |
 |---|---|
-| `--dry-run` | Fetch and render, write the pages to `--out`; send nothing and record nothing. Required in this version. |
+| `--dry-run` | Fetch and render, write the pages and the message to `--out`; send nothing and record nothing. Required in this version. |
 | `--pdf PATH` | Render this local PDF instead of fetching from the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
-| `--out DIR` | Folder for the rendered pages. Default `out/`. Created if missing. |
+| `--out DIR` | Folder for the rendered pages and the message. Default `out/`. Created if missing. |
 
 Without `--pdf`, the command lists the remote folder
 ([`KITA_RCLONE_REMOTE`, `KITA_RCLONE_PATH`](configuration.md#environment-variables)), selects
@@ -52,6 +52,19 @@ The pages are written as `page-N.jpg` in page order, and the command prints thei
 pads the number to the width of the page count (`page-01.jpg` … `page-12.jpg` for 12 pages).
 Rendering is set by [`render.dpi` and `render.jpeg_quality`](configuration.md#config-file).
 
+After the pages, the [message](configuration.md#message) is rendered for that file (its name
+without the extension, its page count, the current time, an empty note), written to
+`message.txt` in the same folder and printed, indented by two spaces:
+
+```text
+Message (out/message.txt):
+  KW 51/2026
+```
+
+A `message.txt` from an earlier run is removed first. A message longer than 1024 characters, or a
+template that fails on these values, fails the run with an error naming `message.template`
+(exit code 1), and no `message.txt` is written.
+
 Without `--dry-run` the command exits with code 2 and "sending is not implemented yet". Sending
 arrives with [#5](https://github.com/Emrys-Merlin/kita-service/issues/5); skipping files that
 were already posted with [#6](https://github.com/Emrys-Merlin/kita-service/issues/6).
@@ -70,6 +83,8 @@ Config file: config.toml
 Timezone: Europe/Berlin
 Render: 150 dpi, JPEG quality 90
 Source: files matching '*.pdf' in pcloud:Kita/Plan, modified since 2026-11-28 18:00 CET (14 day(s))
+Message (example values):
+  KW 50/2026 Sommerfest
 Log level: INFO
 Config OK: config.toml
 ```
@@ -77,6 +92,10 @@ Config OK: config.toml
 The `Source` line shows the [file selection](configuration.md#file-selection) resolved for the
 current time: `any age` instead of the date if `source.max_age_days` is 0, and
 `(KITA_RCLONE_REMOTE not set)` instead of the location if that variable is missing.
+
+The `Message` lines show [`message.template`](configuration.md#message) rendered for the current
+time, with the [example values](templates.md#variables) for the file name, the page count and
+the note; `(empty)` if the text is empty.
 
 ### Coming later
 
@@ -89,8 +108,8 @@ pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issu
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, or no file on the remote matches the [file selection](configuration.md#file-selection). |
-| 2 | Configuration or usage error, for example a bad config file, `KITA_RCLONE_REMOTE` not set (without `--pdf`), a `--pdf` file that does not exist, or a command that is not implemented yet. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, no file on the remote matches the [file selection](configuration.md#file-selection), or the message is too long or fails to render for a file. |
+| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), a `--pdf` file that does not exist, or a command that is not implemented yet. |
 
 ## Bot commands
 

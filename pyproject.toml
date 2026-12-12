@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 # Runtime libraries are added by the issue that first needs them (httpx, pillow, …), so uv.lock
 # only ever holds what the code uses.
 dependencies = [
+    "jinja2>=3.1.6",
     "tzdata>=2026.5",
 ]
 

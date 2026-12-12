@@ -19,6 +19,7 @@ from kita_service.config import (
     rclone_location,
     work_dir,
 )
+from kita_service.message import MESSAGE_FILE, render_message
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError, clear_pages
 from kita_service.source import (
     RcloneSource,
@@ -30,6 +31,12 @@ from kita_service.source import (
     remote_root,
     select_candidates,
     sha256_file,
+)
+from kita_service.templates import (
+    EXAMPLE_FILE_NAME,
+    EXAMPLE_NOTE,
+    EXAMPLE_PAGES,
+    TemplateRenderError,
 )
 
 DEFAULT_OUT = "out"
@@ -63,7 +70,7 @@ def main(
     except ConfigError as e:
         print(f"kita-service: configuration error: {e}", file=sys.stderr)
         return 2
-    except (RenderError, SourceError, SourceMissing, OSError) as e:
+    except (RenderError, SourceError, SourceMissing, TemplateRenderError, OSError) as e:
         print(f"kita-service: {e}", file=sys.stderr)
         return 1
     return 0
@@ -117,7 +124,7 @@ def _once(
         if not pdf.is_file():
             print(f"kita-service: PDF not found: {pdf}", file=sys.stderr)
             return 2
-        _render(pdf, out, config, renderer)
+        _render(pdf, out, config, renderer, clock)
         return 0
     if source is None:
         location = rclone_location(environ)
@@ -132,17 +139,29 @@ def _once(
         local = source.copy(remote_file, work)
         print(f"Fetched {_describe(remote_file, config)}")
         print(f"  sha256 {sha256_file(local)}")
-        _render(local, out / _unique(Path(local_name(remote_file)).stem, used), config, renderer)
+        folder = out / _unique(Path(local_name(remote_file)).stem, used)
+        _render(local, folder, config, renderer, clock)
     return 0
 
 
-def _render(pdf: Path, out: Path, config: Config, renderer: PageRenderer) -> None:
+def _render(pdf: Path, out: Path, config: Config, renderer: PageRenderer, clock: Clock) -> None:
     out.mkdir(parents=True, exist_ok=True)
     clear_pages(out)
+    (out / MESSAGE_FILE).unlink(missing_ok=True)
     pages = renderer.render(pdf, out, config.render.dpi, config.render.jpeg_quality)
     print(f"Dry run: {len(pages)} page(s) from {pdf} written to {out}/")
     for page in pages:
         print(f"  {page}")
+    message = render_message(config, clock.now(), file_name=pdf.stem, pages=len(pages))
+    (out / MESSAGE_FILE).write_text(message + "\n", encoding="utf-8")
+    _print_text(f"Message ({out / MESSAGE_FILE})", message)
+
+
+def _print_text(label: str, text: str) -> None:
+    """`label:` and then `text` indented by two spaces, line by line."""
+    print(f"{label}:")
+    for line in text.splitlines() or ["(empty)"]:
+        print(f"  {line}" if line else "")
 
 
 def _describe(remote_file: RemoteFile, config: Config) -> str:
@@ -165,9 +184,20 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
     print(f"Timezone: {config.timezone.key}")
     print(f"Render: {config.render.dpi} dpi, JPEG quality {config.render.jpeg_quality}")
     print(f"Source: {_source_line(config, environ, clock)}")
+    _print_text("Message (example values)", _message_preview(config, clock))
     print(f"Log level: {log_level(environ)}")
     print(f"Config OK: {path}")
     return 0
+
+
+def _message_preview(config: Config, clock: Clock) -> str:
+    """The message for now, with example values for the file name, page count and note."""
+    try:
+        return render_message(
+            config, clock.now(), file_name=EXAMPLE_FILE_NAME, pages=EXAMPLE_PAGES, note=EXAMPLE_NOTE
+        )
+    except TemplateRenderError as e:
+        raise ConfigError(str(e)) from e
 
 
 def _source_line(config: Config, environ: Mapping[str, str], clock: Clock) -> str:
