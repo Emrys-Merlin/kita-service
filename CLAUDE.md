@@ -20,6 +20,9 @@ doubt about a convention (layout, release, docs, deployment), do what odin does.
 - Changes land via PRs that the maintainer reviews; CI must be green.
 - Branch from `main`; any branch name is fine (cloud sessions use `claude/<slug>`). Open a PR with
   `Closes #<n>`. Never push to `main`.
+- When the work on an issue is done (tests, prek and the docs build green), open the PR yourself
+  without asking: this is the maintainer's explicit, standing request. Then watch it for CI and
+  review comments.
 - Things found outside the issue's scope: note them in the PR description or open a new issue —
   do not fix them in the same PR.
 - If an issue's description turns out wrong or incomplete, say so in the PR rather than silently
