@@ -5,9 +5,35 @@
 kita-service reads its behaviour from a TOML config file and its deployment values and secrets
 from environment variables.
 
-!!! note "Not written yet"
-    The config file and its first keys arrive with [#1](https://github.com/Emrys-Merlin/kita-service/issues/1); each later issue adds its own keys here.
-    `config.example.toml` will be included on this page and shows every key with its default.
+## Config file
+
+The path comes from `KITA_CONFIG`. In the container image it is `/config/config.toml`; outside
+the image it defaults to `config.toml` in the working directory. A missing file is an error (copy
+`config.example.toml`). Unknown keys and values of the wrong type are errors too, and the message
+names the key (for example `render.dpii`).
+
+`config.example.toml` shows every key with its default:
+
+```toml
+--8<-- "config.example.toml"
+```
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `timezone` | `"Europe/Berlin"` | any IANA timezone name | The timezone the schedule is evaluated in. |
+| `render.dpi` | `150` | 72–300 | Resolution the PDF pages are rendered at. |
+| `render.jpeg_quality` | `90` | 1–100 | JPEG quality of the rendered pages. |
+
+`render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
+10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
+
+Each later issue adds its own keys here.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KITA_LOG_LEVEL` | `INFO` | Log level: `DEBUG`, `INFO`, `WARNING` or `ERROR` (case-insensitive). Logs go to stdout. Any other value is a configuration error (exit code 2). |
 
 ## Environment variables set by the container image
 

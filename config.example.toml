@@ -1,0 +1,11 @@
+# kita-service config. Copy to config.toml (or point KITA_CONFIG at your copy).
+# Every value shown is the default; delete what you do not change.
+
+# IANA time zone for all dates and times (e.g. "Europe/Berlin", "UTC").
+timezone = "Europe/Berlin"
+
+[render]
+# Resolution of the page images, 72-300. Telegram recompresses larger photos anyway.
+dpi = 150
+# JPEG quality of the page images, 1-100.
+jpeg_quality = 90
