@@ -26,18 +26,35 @@ Run the pipeline once.
 
 | Option | Effect |
 |---|---|
-| `--dry-run` | Render the pages and write them to `--out`; send nothing and record nothing. |
-| `--pdf PATH` | The PDF to render. Required in this version; later issues make it optional (the PDF is then fetched from pCloud). |
+| `--dry-run` | Fetch and render, write the pages to `--out`; send nothing and record nothing. Required in this version. |
+| `--pdf PATH` | Render this local PDF instead of fetching from the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
 | `--out DIR` | Folder for the rendered pages. Default `out/`. Created if missing. |
 
-Before rendering, `page-*.jpg` files already in `DIR` are removed; other files stay. The pages are
-written as `page-N.jpg` in page order, and the command prints their names. pdftoppm pads the
-number to the width of the page count (`page-01.jpg` … `page-12.jpg` for 12 pages).
+Without `--pdf`, the command lists the remote folder
+([`KITA_RCLONE_REMOTE`, `KITA_RCLONE_PATH`](configuration.md#environment-variables)), selects
+the candidates as described in [File selection](configuration.md#file-selection), and prints
+`Dry run: N file(s) on the remote`. For each candidate, oldest first, it copies the file into
+`KITA_WORK_DIR` and prints
+
+```text
+Fetched PATH (SIZE bytes, modified YYYY-MM-DD HH:MM TZ)
+  sha256 HEX
+```
+
+with the modification time in the config's [`timezone`](configuration.md#config-file), then
+renders it into `DIR/NAME/`, where `NAME` is the file name without its extension. A second file
+with the same `NAME` in one run gets `NAME-2`, `NAME-3`, … No candidate fails with
+`no file matching '*.pdf' modified in the last 7 day(s) on the remote` (with the configured
+pattern and age) and exit code 1. With `--pdf`, the pages go straight into `DIR`.
+
+Before rendering into a folder, `page-*.jpg` files already in it are removed; other files stay.
+The pages are written as `page-N.jpg` in page order, and the command prints their names. pdftoppm
+pads the number to the width of the page count (`page-01.jpg` … `page-12.jpg` for 12 pages).
 Rendering is set by [`render.dpi` and `render.jpeg_quality`](configuration.md#config-file).
 
-Without `--dry-run` the command exits with code 2 and "sending is not implemented yet". Fetching
-the PDF from pCloud arrives with [#2](https://github.com/Emrys-Merlin/kita-service/issues/2),
-sending with [#5](https://github.com/Emrys-Merlin/kita-service/issues/5).
+Without `--dry-run` the command exits with code 2 and "sending is not implemented yet". Sending
+arrives with [#5](https://github.com/Emrys-Merlin/kita-service/issues/5); skipping files that
+were already posted with [#6](https://github.com/Emrys-Merlin/kita-service/issues/6).
 
 ### `check-config`
 
@@ -45,9 +62,21 @@ sending with [#5](https://github.com/Emrys-Merlin/kita-service/issues/5).
 kita-service check-config
 ```
 
-Load the [config file](configuration.md#config-file) and print the resolved config path,
-timezone, DPI, JPEG quality and log level, then `Config OK`. Exits with 2 if the config is
-invalid.
+Load the [config file](configuration.md#config-file) and print the resolved settings, then
+`Config OK`. Exits with 2 if the config is invalid. rclone is not called.
+
+```text
+Config file: config.toml
+Timezone: Europe/Berlin
+Render: 150 dpi, JPEG quality 90
+Source: files matching '*.pdf' in pcloud:Kita/Plan, modified since 2026-12-05 18:00 CET (7 day(s))
+Log level: INFO
+Config OK: config.toml
+```
+
+The `Source` line shows the [file selection](configuration.md#file-selection) resolved for the
+current time: `any age` instead of the date if `source.max_age_days` is 0, and
+`(KITA_RCLONE_REMOTE not set)` instead of the location if that variable is missing.
 
 ### Coming later
 
@@ -60,8 +89,8 @@ pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issu
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Runtime failure, for example `pdftoppm` is missing or failed. |
-| 2 | Configuration or usage error, for example a bad config file, a missing `--pdf`, or a command that is not implemented yet. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, or no file on the remote matches the [file selection](configuration.md#file-selection). |
+| 2 | Configuration or usage error, for example a bad config file, `KITA_RCLONE_REMOTE` not set (without `--pdf`), a `--pdf` file that does not exist, or a command that is not implemented yet. |
 
 ## Bot commands
 

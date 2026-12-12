@@ -47,17 +47,17 @@ first image, and then the PDF as a separate document message (switchable, on by 
 
 ## Ingesting a PDF from the phone
 
-The weekly PDF does not always reach pCloud by itself: sometimes it arrives on the operator's
-phone first, as an e-mail attachment or a chat message. Then the operator sends it to the bot as a
-document with the caption `/ingest`. kita-service uploads it to pCloud — to the place where the
-weekly run would look for it — and sends the usual post back at once: album, message and PDF,
-ready to forward.
+The weekly PDF rarely reaches pCloud by itself: usually it arrives on the operator's phone first,
+as an e-mail attachment or a chat message. Then the operator sends it to the bot as a document with
+the caption `/ingest`. kita-service uploads it to pCloud — into the base folder, where the weekly
+check looks, under a name that starts with the calendar week — and sends the usual post back at
+once: album, message and PDF, ready to forward.
 
 - **pCloud stays the one archive.** The ingested file lands in the same folder as every other
-  week's file, so nothing exists only in a chat history, and the weekly run sees the file too.
+  week's file, so nothing exists only in a chat history, and the weekly check sees the file too.
 - **Nothing is sent twice.** The post for an ingested file is recorded in the state database like
-  a weekly one, under the file's SHA-256. When the weekly run later selects the same file, it
-  finds the post and sends nothing.
+  a weekly one, under the file's SHA-256. When the weekly check later sees the same file in
+  the folder, it finds the post and sends nothing.
 - **Only the operator.** A Telegram bot can be found and messaged by anyone. kita-service acts
   only on messages from the configured chat and ignores everyone else without answering.
 - **Long polling, not a webhook.** kita-service asks Telegram for new messages (`getUpdates`)
@@ -70,12 +70,31 @@ way.
 ## pCloud through rclone
 
 The PDFs already arrive in pCloud, and rclone already talks to it. kita-service calls `rclone`
-rather than the pCloud API — to fetch this week's file and to upload an ingested one — so another storage backend is a different rclone remote, not new
-code. rclone refreshes the pCloud OAuth token by itself and **writes it back to its config file**;
-that file therefore lives on the writable data volume, never on a read-only mount.
+rather than the pCloud API — to list and fetch the folder's files and to upload an ingested one —
+so another storage backend is a different rclone remote, not new code. rclone refreshes the pCloud
+OAuth token by itself and **writes it back to its config file**; that file therefore lives on the
+writable data volume, never on a read-only mount.
 
-Which file is "this week's" is not fixed: a folder per ISO week, the newest file in a folder and a
-filename pattern are all plausible. The rule is a configurable choice.
+Which files a run posts was open at first; a folder per ISO week, the newest file in a folder or
+a filename pattern were all plausible. The decided model is simpler: **every new file in the base
+folder gets its own post**, oldest first.
+
+- **Ingest is the main path.** Most weeks the PDF reaches the operator's phone first, so it is
+  sent to the bot with `/ingest`. kita-service stores it in the base folder under a name that
+  starts with the calendar week — `2026-KW50_<original name>.pdf`, with `_2` and so on on a name
+  clash, never overwriting — and posts it at once.
+- **Files dropped in by hand are not missed.** A weekly folder check posts every file that is
+  new since the last one, not just the newest, so two PDFs in one week give two posts. A file
+  that was already posted — an ingested one, for example — is recognised by its SHA-256 and
+  skipped.
+- **An old archive is not flooded out.** Only files modified within the last
+  [`source.max_age_days`](../reference/configuration.md#file-selection) count, so pointing a first
+  deployment at a folder with years of PDFs does not post all of them.
+- **A quiet week is visible.** If a week brings no new file and nothing was ingested, the bot
+  sends one short notice instead of staying silent, so the operator knows the check ran.
+
+The file's identity is the SHA-256 of the fetched bytes, not a hash from the remote, so it does
+not depend on which hashes a storage backend supports.
 
 ## A long-running service with a reconcile loop
 
@@ -108,13 +127,14 @@ a variable a template cannot use is an error then, not an empty string later. Th
 ## Configuration and secrets
 
 What kita-service does — schedule, timezone, message template, stamp, whether to send the PDF,
-the file-selection rule — lives in a TOML config file. Where it does it and with which
+which files count — lives in a TOML config file. Where it does it and with which
 credentials — bot token, chat ID, rclone remote and path — comes from environment variables in an
 `EnvironmentFile`. Nothing secret is in the repository.
 
 Several details were open when the project started and are configurable instead of guessed: the
-file-selection rule, the stamp's text and placement, the day and time of the weekly run, and the
-message text.
+stamp's text and placement, the day and time of the weekly run, and the message text. The
+file-selection rule was open too; it is now [decided](#pcloud-through-rclone), with the name
+pattern and the age limit left configurable.
 
 ## Out of scope
 

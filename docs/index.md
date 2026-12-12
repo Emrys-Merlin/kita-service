@@ -15,7 +15,7 @@ When a PDF reaches the phone before it reaches pCloud, the operator sends it to 
 
 ```mermaid
 flowchart LR
-  pcloud[(pCloud)] -- rclone --> fetch[Fetch this week's PDF]
+  pcloud[(pCloud)] -- rclone --> fetch[Fetch new PDFs]
   fetch --> render[Render pages]
   render --> stamp[Stamp, optional]
   stamp --> send[One Telegram post:<br>album + message + PDF]

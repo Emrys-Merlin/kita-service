@@ -4,6 +4,7 @@ Everything is validated at load time, so a bad config fails on startup instead o
 18:00. All settings objects are frozen.
 """
 
+import tempfile
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ DEFAULT_TIMEZONE = "Europe/Berlin"
 DEFAULT_LOG_LEVEL = "INFO"
 DPI_RANGE = (72, 300)
 JPEG_QUALITY_RANGE = (1, 100)
+MAX_AGE_DAYS_RANGE = (0, 3650)
 
 
 @dataclass(frozen=True)
@@ -32,11 +34,28 @@ class RenderConfig:
 
 
 @dataclass(frozen=True)
+class SourceConfig:
+    """Which files in the remote folder a run considers."""
+
+    pattern: str = "*.pdf"
+    max_age_days: int = 7
+
+
+@dataclass(frozen=True)
 class Config:
     """The whole config file."""
 
     timezone: ZoneInfo = field(default_factory=lambda: ZoneInfo(DEFAULT_TIMEZONE))
     render: RenderConfig = field(default_factory=RenderConfig)
+    source: SourceConfig = field(default_factory=SourceConfig)
+
+
+@dataclass(frozen=True)
+class RcloneLocation:
+    """Where the PDFs live: an rclone remote and a base folder on it (env vars)."""
+
+    remote: str
+    path: str
 
 
 def config_path(environ: Mapping[str, str]) -> Path:
@@ -64,10 +83,11 @@ def load_config(path: Path) -> Config:
 
 def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate the parsed TOML `data`; missing keys take their defaults."""
-    _reject_unknown(data, {"timezone", "render"}, "config")
+    _reject_unknown(data, {"timezone", "render", "source"}, "config")
     return Config(
         timezone=_timezone(data.get("timezone", DEFAULT_TIMEZONE)),
         render=_render(_table(data.get("render"), "render")),
+        source=_source(_table(data.get("source"), "source")),
     )
 
 
@@ -89,6 +109,24 @@ def _render(table: Mapping[str, Any]) -> RenderConfig:
             table.get("jpeg_quality", defaults.jpeg_quality),
             "render.jpeg_quality",
             *JPEG_QUALITY_RANGE,
+        ),
+    )
+
+
+def _source(table: Mapping[str, Any]) -> SourceConfig:
+    _reject_unknown(table, {"pattern", "max_age_days"}, "source")
+    defaults = SourceConfig()
+    pattern = table.get("pattern", defaults.pattern)
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ConfigError(f"source.pattern: must be a non-empty string, got {pattern!r}")
+    if "/" in pattern:
+        raise ConfigError(f"source.pattern: matches file names only, no '/' allowed: {pattern!r}")
+    return SourceConfig(
+        pattern=pattern,
+        max_age_days=_int_in_range(
+            table.get("max_age_days", defaults.max_age_days),
+            "source.max_age_days",
+            *MAX_AGE_DAYS_RANGE,
         ),
     )
 
@@ -126,12 +164,36 @@ def log_level(environ: Mapping[str, str]) -> str:
     return level
 
 
+def rclone_location(environ: Mapping[str, str]) -> RcloneLocation:
+    """The remote from `KITA_RCLONE_REMOTE` (required) and the base folder `KITA_RCLONE_PATH`.
+
+    The prefix is `KITA_`, not `RCLONE_`: rclone reads `RCLONE_*` variables as its own flags.
+    """
+    remote = environ.get("KITA_RCLONE_REMOTE", "").strip()
+    if not remote:
+        raise ConfigError(
+            "KITA_RCLONE_REMOTE is not set (the rclone remote with the PDFs, e.g. 'pcloud:'); "
+            "or pass --pdf PATH to use a local file"
+        )
+    return RcloneLocation(remote=remote, path=environ.get("KITA_RCLONE_PATH", "").strip())
+
+
+def work_dir(environ: Mapping[str, str]) -> Path:
+    """Where fetched files go: `KITA_WORK_DIR`, else `kita-service/work` in the temp dir."""
+    raw = environ.get("KITA_WORK_DIR", "").strip()
+    return Path(raw) if raw else Path(tempfile.gettempdir()) / "kita-service" / "work"
+
+
 __all__ = [
     "Config",
     "ConfigError",
+    "RcloneLocation",
     "RenderConfig",
+    "SourceConfig",
     "config_path",
     "load_config",
     "log_level",
     "parse_config",
+    "rclone_location",
+    "work_dir",
 ]

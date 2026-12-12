@@ -2,7 +2,8 @@
 
 **How-to guide** — steps for one task you already know you want to do.
 
-Install, run the tests and checks. Nothing here needs Telegram, pCloud or secrets.
+Install, run the tests and checks. Nothing here needs Telegram or secrets; only the optional dry
+run against a remote needs an rclone remote.
 
 The rules for working on kita-service (one issue per PR, branches, no pushes to `main`) are in
 [`CLAUDE.md`](https://github.com/Emrys-Merlin/kita-service/blob/main/CLAUDE.md), the entry point
@@ -41,8 +42,8 @@ If `prek` reformatted files, look at the diff, stage it and run it again.
 
 ## Try a dry run
 
-A dry run renders a PDF to page images without Telegram, pCloud or secrets. It needs `pdftoppm`
-(see [Install](#install)).
+A dry run renders a PDF to page images without Telegram or secrets. It needs `pdftoppm`
+(see [Install](#install)); fetching from a remote also needs `rclone`.
 
 ```sh
 cp config.example.toml config.toml        # local config; every value is the default
@@ -50,7 +51,15 @@ uv run kita-service check-config          # prints the resolved settings
 uv run kita-service once --dry-run --pdf some.pdf
 ```
 
-The pages are in `out/`, one `page-N.jpg` per page. Options and exit codes are in the
+The pages are in `out/`, one `page-N.jpg` per page. With `--pdf`, nothing is fetched from the
+remote. Without it, the dry run lists and fetches the PDFs from an rclone remote you have set up,
+named by `KITA_RCLONE_REMOTE` (and `KITA_RCLONE_PATH` for a folder on it):
+
+```sh
+KITA_RCLONE_REMOTE=myremote: KITA_RCLONE_PATH=some/folder uv run kita-service once --dry-run
+```
+
+Each fetched file's pages go into their own folder under `out/`. Options and exit codes are in the
 [CLI reference](../../reference/cli.md); the config keys are in the
 [configuration reference](../../reference/configuration.md).
 
