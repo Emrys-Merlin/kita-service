@@ -37,16 +37,20 @@ flowchart TD
 4. **Message.** The post's text is rendered from a template with values such as the date, the
    ISO week and the file name.
 5. **Send.** The images go out as Telegram albums of at most ten, with the message as the
-   caption of the first image; the original PDF follows as a document (switchable). See
-   [Decisions](decisions.md#telegram-as-the-delivery-channel) for Telegram's limits.
+   caption of the first image; the original PDF follows as a document (switchable). More than ten
+   pages are split into albums of near-equal size, so no album is a lone photo; a one-page PDF is
+   a single photo. Every post is checked against Telegram's limits before the first message goes
+   out, so a page that is too large stops the run instead of leaving half a post
+   ([Telegram calls](../reference/configuration.md#telegram-calls)). See
+   [Decisions](decisions.md#telegram-as-the-delivery-channel) for why the limits shape the post.
 6. **State.** Each source file's identity and every sent message are recorded, so a retry, a
    restart or a catch-up run never sends the same thing twice and a half-finished run continues
    where it stopped.
 7. **Errors.** If a step fails, the operator gets a short Telegram message and the failure is
    logged; the run is tried again later.
 
-`--dry-run` runs steps 1–4 and writes the images and the message to a local folder instead of
-sending them ([CLI reference](../reference/cli.md#once)).
+`--dry-run` runs steps 1–4 and writes the images, the message and the plan of step 5 to a local
+folder instead of sending them ([CLI reference](../reference/cli.md#once)).
 
 ## Ingest: the same run, started from the phone
 

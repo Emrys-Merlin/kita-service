@@ -5,14 +5,34 @@ from pathlib import Path
 
 from kita_service.source import RemoteFile, RemoteFiles
 
-JPEG_MAGIC = b"\xff\xd8\xff\xe0fake"
+
+def tiny_jpeg(width: int = 1240, height: int = 1754, padding: int = 0) -> bytes:
+    """Just enough of a JPEG for `jpeg_size`: SOI, an APP0 segment, a baseline SOF0 header, EOI.
+
+    `padding` extra bytes, as comment segments, make the file bigger without changing its size
+    in pixels.
+    """
+    app0 = b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    sof0 = (
+        b"\xff\xc0\x00\x11\x08"
+        + height.to_bytes(2)
+        + width.to_bytes(2)
+        + b"\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01"
+    )
+    comments = b""
+    while padding > 0:
+        chunk = min(padding, 65533)
+        comments += b"\xff\xfe" + (chunk + 2).to_bytes(2) + b"\x00" * chunk
+        padding -= chunk
+    return b"\xff\xd8" + app0 + comments + sof0 + b"\xff\xd9"
 
 
 class FakeRenderer:
-    """Writes `pages` tiny JPEG-magic files and records its calls."""
+    """Writes `pages` tiny JPEG files (A4 at 150 dpi by default) and records its calls."""
 
-    def __init__(self, pages: int = 3) -> None:
+    def __init__(self, pages: int = 3, image: bytes | None = None) -> None:
         self.pages = pages
+        self.image = tiny_jpeg() if image is None else image
         self.calls: list[tuple[Path, Path, int, int]] = []
 
     def render(self, pdf: Path, out_dir: Path, dpi: int, jpeg_quality: int) -> list[Path]:
@@ -20,7 +40,7 @@ class FakeRenderer:
         files = []
         for n in range(1, self.pages + 1):
             path = out_dir / f"page-{n}.jpg"
-            path.write_bytes(JPEG_MAGIC)
+            path.write_bytes(self.image)
             files.append(path)
         return files
 

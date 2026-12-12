@@ -25,6 +25,7 @@ names the key (for example `render.dpii`).
 | `render.jpeg_quality` | `90` | 1–100 | JPEG quality of the rendered pages. |
 | `source.pattern` | `"*.pdf"` | non-empty glob, no `/` | Which file names in the remote folder a run considers. Matched against the name only, ignoring upper/lower case. |
 | `source.max_age_days` | `14` | 0–3650 | Ignore files modified more than this many days ago. `0` means no limit. |
+| `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -55,7 +56,9 @@ Each later issue adds its own keys here.
 | `KITA_LOG_LEVEL` | `INFO` | Log level: `DEBUG`, `INFO`, `WARNING` or `ERROR` (case-insensitive). Logs go to stdout. Any other value is a configuration error (exit code 2). |
 | `KITA_RCLONE_REMOTE` | *(none)* | The rclone remote with the PDFs, as rclone writes it, for example `pcloud:`. Required to fetch from the remote; missing, it is a configuration error (exit code 2) unless `once --pdf` is given. The prefix is `KITA_` because rclone reads `RCLONE_*` variables as its own flags. |
 | `KITA_RCLONE_PATH` | empty | The base folder on the remote, for example `Kita/Plan`. Empty means the remote's root. Leading and trailing `/` are ignored. |
-| `KITA_WORK_DIR` | `kita-service/work` in the system temp folder | Where fetched PDFs are copied. The container image sets it ([below](#environment-variables-set-by-the-container-image)). |
+| `KITA_WORK_DIR` | `kita-service/work` in the system temp folder | Where fetched PDFs are copied, and where `once` without `--dry-run` renders the pages (`KITA_WORK_DIR/pages/`). The container image sets it ([below](#environment-variables-set-by-the-container-image)). |
+| `TELEGRAM_BOT_TOKEN` | *(none)* | The bot's token from @BotFather (`123456:ABC…`). Required to send; `once --dry-run` and `check-config` work without it. Missing or malformed, it is a configuration error (exit code 2). It is never printed or logged. |
+| `TELEGRAM_CHAT_ID` | *(none)* | The chat the posts go to: a numeric chat ID (`123456789`, negative for groups) or `@channelname`. Required to send, like `TELEGRAM_BOT_TOKEN`. |
 
 ## Environment variables set by the container image
 
@@ -81,3 +84,31 @@ folder (`pcloud:` + `Kita/Plan` → `pcloud:Kita/Plan`):
 A non-zero exit fails the run with rclone's error message (exit code 1); so does a missing
 `rclone` binary. A fetched file's identity is the SHA-256 of its bytes, whatever hashes the remote
 supports.
+
+## Telegram calls
+
+kita-service calls the [Bot API](https://core.telegram.org/bots/api) at `api.telegram.org` with
+plain HTTPS requests, as multipart uploads. One post is, in this order:
+
+| Pages | Messages |
+|---|---|
+| 1 | `sendPhoto` with the caption |
+| 2–10 | one `sendMediaGroup` (album), the caption on the first photo |
+| more than 10 | `ceil(pages / 10)` albums of near-equal size, larger ones first (11 → 6 + 5, 21 → 7 + 7 + 7), so no album has a single photo; the caption only on the very first photo |
+
+Then, if [`telegram.send_pdf`](#config-file) is on, the PDF follows with `sendDocument`. Albums
+cannot mix photos and documents, so the PDF is always its own message.
+
+Before anything is sent, every post of the run is checked against Telegram's limits. If one
+fails, the run fails with exit code 1, names each problem and sends nothing — no file of the run,
+not just the one that failed:
+
+| What | Limit |
+|---|---|
+| Caption | at most 1024 characters (counted as Telegram does, in UTF-16 code units: an emoji can count as 2) |
+| Page image | at most 10 MB (10,000,000 bytes); width + height at most 10000 px; the longer side at most 20 times the shorter |
+| PDF (with `send_pdf`) | at most 50 MB (50,000,000 bytes) |
+
+Pages are not resized to fit; lower [`render.dpi`](#config-file) instead. An error from Telegram
+(for example `429 Too Many Requests`, with its `retry after N s`) fails the run with exit code 1;
+messages sent before it stay sent.
