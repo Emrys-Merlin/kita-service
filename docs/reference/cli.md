@@ -44,7 +44,7 @@ Fetched PATH (SIZE bytes, modified YYYY-MM-DD HH:MM TZ)
 with the modification time in the config's [`timezone`](configuration.md#config-file), then
 renders it into `DIR/NAME/`, where `NAME` is the file name without its extension. A second file
 with the same `NAME` in one run gets `NAME-2`, `NAME-3`, … No candidate fails with
-`no file matching '*.pdf' modified in the last 7 day(s) on the remote` (with the configured
+`no file matching '*.pdf' modified in the last 14 day(s) on the remote` (with the configured
 pattern and age) and exit code 1. With `--pdf`, the pages go straight into `DIR`.
 
 Before rendering into a folder, `page-*.jpg` files already in it are removed; other files stay.
@@ -69,7 +69,7 @@ Load the [config file](configuration.md#config-file) and print the resolved sett
 Config file: config.toml
 Timezone: Europe/Berlin
 Render: 150 dpi, JPEG quality 90
-Source: files matching '*.pdf' in pcloud:Kita/Plan, modified since 2026-12-05 18:00 CET (7 day(s))
+Source: files matching '*.pdf' in pcloud:Kita/Plan, modified since 2026-11-28 18:00 CET (14 day(s))
 Log level: INFO
 Config OK: config.toml
 ```

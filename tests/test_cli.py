@@ -155,10 +155,10 @@ def test_dry_run_same_stem_gets_own_folder(workdir: Path) -> None:
 
 def test_dry_run_nothing_on_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source = FakeSource()
-    source.add("old.pdf", NOW - timedelta(days=8))
+    source.add("old.pdf", NOW - timedelta(days=15))
     renderer = FakeRenderer()
     assert main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK) == 1
-    assert "no file matching '*.pdf' modified in the last 7 day(s)" in capsys.readouterr().err
+    assert "no file matching '*.pdf' modified in the last 14 day(s)" in capsys.readouterr().err
     assert renderer.calls == []
 
 
@@ -217,8 +217,8 @@ def test_check_config_source(workdir: Path, capsys: pytest.CaptureFixture[str]) 
     assert main(["check-config"], remote_env(workdir), None, None, CLOCK) == 0
     out = capsys.readouterr().out
     assert (
-        "Source: files matching '*.pdf' in pcloud:Kita, modified since 2026-12-07 18:00 CET "
-        "(7 day(s))"
+        "Source: files matching '*.pdf' in pcloud:Kita, modified since 2026-11-30 18:00 CET "
+        "(14 day(s))"
     ) in out
 
 

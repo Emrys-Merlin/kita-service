@@ -38,7 +38,7 @@ class SourceConfig:
     """Which files in the remote folder a run considers."""
 
     pattern: str = "*.pdf"
-    max_age_days: int = 7
+    max_age_days: int = 14
 
 
 @dataclass(frozen=True)

@@ -25,7 +25,7 @@ def test_defaults() -> None:
     assert config == Config(
         timezone=ZoneInfo("Europe/Berlin"),
         render=RenderConfig(150, 90),
-        source=SourceConfig("*.pdf", 7),
+        source=SourceConfig("*.pdf", 14),
     )
 
 

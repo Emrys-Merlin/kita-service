@@ -15,5 +15,6 @@ jpeg_quality = 90
 # oldest first: names matching this glob, ignoring upper/lower case. Subfolders are not searched.
 pattern = "*.pdf"
 # Ignore files modified more than this many days ago, so a first run over an old archive does not
-# post years of PDFs. 0 means no limit.
-max_age_days = 7
+# post years of PDFs. Keep it above one week plus a catch-up delay, or a file uploaded just after
+# one weekly check is too old by the next. 0 means no limit.
+max_age_days = 14
