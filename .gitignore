@@ -27,3 +27,6 @@ site/
 out/
 *.pdf
 rclone.conf
+
+# Local config (config.example.toml stays in the repo)
+/config.toml

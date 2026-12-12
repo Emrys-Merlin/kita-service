@@ -39,6 +39,21 @@ uv run --group docs zensical build --strict    # the docs site; warnings fail
 
 If `prek` reformatted files, look at the diff, stage it and run it again.
 
+## Try a dry run
+
+A dry run renders a PDF to page images without Telegram, pCloud or secrets. It needs `pdftoppm`
+(see [Install](#install)).
+
+```sh
+cp config.example.toml config.toml        # local config; every value is the default
+uv run kita-service check-config          # prints the resolved settings
+uv run kita-service once --dry-run --pdf some.pdf
+```
+
+The pages are in `out/`, one `page-N.jpg` per page. Options and exit codes are in the
+[CLI reference](../../reference/cli.md); the config keys are in the
+[configuration reference](../../reference/configuration.md).
+
 ## Build the container image
 
 ```sh

@@ -25,6 +25,8 @@ def test_help_names_the_command(capsys) -> None:
     assert capsys.readouterr().out.startswith("usage: kita-service")
 
 
-def test_without_arguments_prints_help(capsys) -> None:
-    assert main([]) == 0
-    assert "usage: kita-service" in capsys.readouterr().out
+def test_without_arguments_is_a_usage_error(capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main([])
+    assert exc.value.code == 2
+    assert "usage: kita-service" in capsys.readouterr().err
