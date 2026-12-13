@@ -11,10 +11,9 @@ so they can change without a release:
 | [`stamp.text`](configuration.md#stamp) | The text drawn onto the page images. | the shared variables, `page` and `caption` |
 | [`errors.template`](configuration.md#errors) | The message sent to the chat when a step fails. | the [time variables](#variables), `step` and `error` |
 | [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
+| [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
 
-The file name an ingested PDF is stored under
-([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)) arrives with its issue. Each
-template allows its own set of variables, drawn from the one table [below](#variables); a
+Each template allows its own set of variables, drawn from the one table [below](#variables); a
 variable outside a template's set is a configuration error.
 
 ## Syntax
@@ -55,7 +54,8 @@ a configuration error (exit code 2) that names the key, for example `message.tem
 - it uses a variable that this template does not allow (a typo such as `{{ datum }}`), or
 - rendering it with the [example values](#variables) fails, or gives a text longer than the
   template allows: 1024 characters for `message.template`, 4096 for `errors.template` and
-  `notices.nothing_new`.
+  `notices.nothing_new`; `ingest.name` must give a plain file name (not empty, no `/`, not `.`
+  or `..`).
 
 A template that passes these checks can still fail on real values (a long file name, a branch of
 an `{% if %}` the example values do not take). Then the run fails with an error naming the key
@@ -67,7 +67,8 @@ error goes out in a [fixed text](configuration.md#errors) instead.
 All values are computed for the current time in the config's
 [`timezone`](configuration.md#config-file). The *Example* column holds the example values: the
 load-time check renders with all of them (14 December 2026, 18:00); the `check-config` preview
-uses the current time instead and the examples for `file_name`, `pages` and `note`.
+uses the current time instead and the examples for `file_name`, `pages`, `note`,
+`original_name` and `ext`.
 
 The **time variables**, in every template:
 
@@ -88,7 +89,7 @@ the *shared variables*:
 |---|---|---|---|
 | `file_name` | text | The PDF's file name without the extension. Tells several posts in one week apart. | `Wochenplan KW51` |
 | `pages` | number | The PDF's page count. | `4` |
-| `note` | text | A short text the operator gives with the PDF: `/ingest <text>` ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) or `kita-service ingest --note TEXT` ([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)). Empty when none is given, and for now always empty, also for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
+| `note` | text | A short text the operator gives with the PDF: `/ingest <text>` ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) or [`kita-service ingest --note TEXT`](cli.md#ingest). Empty when none is given, and for now always empty for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
 
 The stamp's text gets two more:
 
@@ -101,8 +102,16 @@ The error message gets two of its own:
 
 | Variable | Type | Meaning | Example |
 |---|---|---|---|
-| `step` | text | The step that failed: `fetch`, `render`, `stamp`, `message` or `send` ([what they mean](../how-to/operate/troubleshoot.md)). | `fetch` |
+| `step` | text | The step that failed: `upload`, `fetch`, `render`, `stamp`, `message`, `send` or `schedule` ([what they mean](../how-to/operate/troubleshoot.md)). | `fetch` |
 | `error` | text | What went wrong: one line, at most 300 characters, secrets replaced by `***` ([details](configuration.md#errors)). | `list: rclone failed with exit code 3: directory not found` |
+
+The name of an ingested PDF ([`ingest.name`](configuration.md#ingest)) gets two of its own; its
+time variables are those of the moment of the ingest:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `original_name` | text | The ingested PDF's file name without the extension, as it was sent in. | `Wochenplan` |
+| `ext` | text | The PDF's extension in lower case, with the dot; `.pdf` for a file without one. | `.pdf` |
 
 `iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
 `now.isocalendar().week`, `now.month` or `now.day`.

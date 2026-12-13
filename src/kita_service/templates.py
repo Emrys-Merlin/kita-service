@@ -5,13 +5,15 @@ any variable outside the template's allowed set, so a typo fails at startup, not
 template draws its allowed set from the one table `VARIABLES`: the message gets the shared ones
 (`MESSAGE_VARIABLES`: the time variables and the file's); the stamp also gets `page` and `caption`
 (`STAMP_VARIABLES`); the error message gets the time variables, `step` and `error`
-(`ERROR_VARIABLES`); the "nothing new" notice only the time variables (`NOTICE_VARIABLES`). The
-table is documented in `docs/reference/templates.md`.
+(`ERROR_VARIABLES`); the "nothing new" notice only the time variables (`NOTICE_VARIABLES`); the
+name an ingested PDF is uploaded under the time variables, `original_name` and `ext`
+(`INGEST_NAME_VARIABLES`). The table is documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import PurePosixPath
 from zoneinfo import ZoneInfo
 
 import jinja2
@@ -39,8 +41,10 @@ VARIABLES: Mapping[str, str] = {
     "note": "short text given with /ingest or --note; empty if none",
     "page": "number of the page being stamped (int); stamp only",
     "caption": "the post's message, rendered from message.template; stamp only",
-    "step": "the step that failed: fetch, render, stamp, message or send; errors only",
+    "step": "the step that failed: upload, fetch, render, stamp, message or send; errors only",
     "error": "the error, one line, shortened, secrets removed; errors only",
+    "original_name": "the ingested PDF's file name without extension; ingest.name only",
+    "ext": "the ingested PDF's extension in lower case, .pdf if it has none; ingest.name only",
 }
 
 # Realistic values for previews and the load-time length check. The fixed moment has a
@@ -52,6 +56,9 @@ EXAMPLE_NOTE = "Sommerfest"
 EXAMPLE_PAGE = 1
 EXAMPLE_STEP = "fetch"
 EXAMPLE_ERROR = "list: rclone failed with exit code 3: directory not found"
+EXAMPLE_ORIGINAL_NAME = "Wochenplan"
+EXAMPLE_EXT = ".pdf"
+DEFAULT_EXT = ".pdf"
 
 TIME_VARIABLES: frozenset[str] = frozenset(
     {"date", "now", "iso_week", "iso_year", "year", "month", "day"}
@@ -59,10 +66,12 @@ TIME_VARIABLES: frozenset[str] = frozenset(
 FILE_VARIABLES: frozenset[str] = frozenset({"file_name", "pages", "note"})
 STAMP_ONLY: frozenset[str] = frozenset({"page", "caption"})
 ERROR_ONLY: frozenset[str] = frozenset({"step", "error"})
+INGEST_ONLY: frozenset[str] = frozenset({"original_name", "ext"})
 MESSAGE_VARIABLES: frozenset[str] = TIME_VARIABLES | FILE_VARIABLES
 STAMP_VARIABLES: frozenset[str] = MESSAGE_VARIABLES | STAMP_ONLY
 ERROR_VARIABLES: frozenset[str] = TIME_VARIABLES | ERROR_ONLY
 NOTICE_VARIABLES: frozenset[str] = TIME_VARIABLES
+INGEST_NAME_VARIABLES: frozenset[str] = TIME_VARIABLES | INGEST_ONLY
 
 
 class TemplateRenderError(Exception):
@@ -146,7 +155,29 @@ def example_values(timezone: ZoneInfo, now: datetime | None = None) -> dict[str,
     values = template_values(
         moment, timezone, file_name=EXAMPLE_FILE_NAME, pages=EXAMPLE_PAGES, note=EXAMPLE_NOTE
     )
-    return values | {"step": EXAMPLE_STEP, "error": EXAMPLE_ERROR}
+    return values | {
+        "step": EXAMPLE_STEP,
+        "error": EXAMPLE_ERROR,
+        "original_name": EXAMPLE_ORIGINAL_NAME,
+        "ext": EXAMPLE_EXT,
+    }
+
+
+def ingest_name_values(now: datetime, timezone: ZoneInfo, file_name: str) -> dict[str, object]:
+    """The variables of `ingest.name` for the PDF called `file_name` (a name, no folder)."""
+    path = PurePosixPath(file_name)
+    return time_values(now, timezone) | {
+        "original_name": path.stem,
+        "ext": path.suffix.lower() or DEFAULT_EXT,
+    }
+
+
+def check_file_name(name: str, where: str) -> str:
+    """`name` if it is a plain file name (not empty, no `/`, not `.` or `..`), else
+    `TemplateRenderError`."""
+    if not name or "/" in name or "\0" in name or name in {".", ".."}:
+        raise TemplateRenderError(f"{where}: {name!r} is not a plain file name (no folders)")
+    return name
 
 
 def caption_length(text: str) -> int:
@@ -185,13 +216,17 @@ __all__ = [
     "ERROR_ONLY",
     "ERROR_VARIABLES",
     "EXAMPLE_ERROR",
+    "EXAMPLE_EXT",
     "EXAMPLE_FILE_NAME",
     "EXAMPLE_MOMENT",
     "EXAMPLE_NOTE",
+    "EXAMPLE_ORIGINAL_NAME",
     "EXAMPLE_PAGE",
     "EXAMPLE_PAGES",
     "EXAMPLE_STEP",
     "FILE_VARIABLES",
+    "INGEST_NAME_VARIABLES",
+    "INGEST_ONLY",
     "MESSAGE_VARIABLES",
     "NOTICE_VARIABLES",
     "STAMP_ONLY",
@@ -203,9 +238,11 @@ __all__ = [
     "TemplateRenderError",
     "caption_length",
     "check_caption",
+    "check_file_name",
     "check_text",
     "compile_template",
     "example_values",
+    "ingest_name_values",
     "template_values",
     "time_values",
 ]

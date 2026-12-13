@@ -19,12 +19,14 @@ from kita_service.stamp import Pages, Position, StampStyle, check_font, parse_co
 from kita_service.templates import (
     ERROR_VARIABLES,
     EXAMPLE_PAGE,
+    INGEST_NAME_VARIABLES,
     MESSAGE_VARIABLES,
     NOTICE_VARIABLES,
     STAMP_VARIABLES,
     Template,
     TemplateRenderError,
     check_caption,
+    check_file_name,
     check_text,
     compile_template,
     example_values,
@@ -45,6 +47,7 @@ STAMP_FONT_SIZE_RANGE = (0.005, 0.5)
 STAMP_MARGIN_RANGE = (0.0, 0.25)
 DEFAULT_ERROR_TEMPLATE = "⚠️ kita-service: {{ step }} failed — {{ error }}"
 DEFAULT_NOTHING_NEW = "Diese Woche keine neue PDF gefunden."
+DEFAULT_INGEST_NAME = "{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 DEFAULT_HEALTH_PORT = 8081
 MAX_CATCH_UP = timedelta(days=7)
@@ -114,6 +117,18 @@ class NoticesConfig:
     nothing_new: Template = field(default_factory=_default_nothing_new)
 
 
+def _default_ingest_name() -> Template:
+    return compile_template(DEFAULT_INGEST_NAME, INGEST_NAME_VARIABLES, "ingest.name")
+
+
+@dataclass(frozen=True)
+class IngestConfig:
+    """How an ingested PDF is stored in the base folder."""
+
+    name: Template = field(default_factory=_default_ingest_name)
+    """The file name it is uploaded under; a counter is added on a clash."""
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     """What a post contains besides the page images."""
@@ -154,6 +169,7 @@ class Config:
     errors: ErrorsConfig = field(default_factory=ErrorsConfig)
     notices: NoticesConfig = field(default_factory=NoticesConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
+    ingest: IngestConfig = field(default_factory=IngestConfig)
 
 
 @dataclass(frozen=True)
@@ -213,6 +229,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
             "errors",
             "notices",
             "schedule",
+            "ingest",
         },
         "config",
     )
@@ -246,6 +263,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
             )
         ),
         schedule=_schedule(_table(data.get("schedule"), "schedule")),
+        ingest=_ingest(_table(data.get("ingest"), "ingest"), timezone),
     )
 
 
@@ -302,6 +320,19 @@ def _message(table: Mapping[str, Any], timezone: ZoneInfo) -> MessageConfig:
     except TemplateRenderError as e:
         raise ConfigError(f"{e} (with example values)") from e
     return MessageConfig(template=template)
+
+
+def _ingest(table: Mapping[str, Any], timezone: ZoneInfo) -> IngestConfig:
+    _reject_unknown(table, {"name"}, "ingest")
+    where = "ingest.name"
+    name = compile_template(table.get("name", DEFAULT_INGEST_NAME), INGEST_NAME_VARIABLES, where)
+    # Render once with example values: a template that fails, or gives no plain file name
+    # (empty, or with a folder in it), is a config error now, not a failed /ingest later.
+    try:
+        check_file_name(name.render(example_values(timezone)), where)
+    except TemplateRenderError as e:
+        raise ConfigError(f"{e} (with example values)") from e
+    return IngestConfig(name=name)
 
 
 def _text_template(
@@ -574,6 +605,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "ErrorsConfig",
+    "IngestConfig",
     "MessageConfig",
     "NoticesConfig",
     "RcloneLocation",

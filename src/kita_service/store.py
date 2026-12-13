@@ -12,7 +12,9 @@ The store holds
 - the **service state**: when `run` first ran, so a new installation does not report weeks
   from before it as missed;
 - the **error notifications**: every error message sent to the chat, so the same error is not
-  sent again in the same ISO week until a run succeeds.
+  sent again in the same ISO week until a run succeeds;
+- the **uploads**: every ingested PDF uploaded to the base folder, so retrying an ingest whose
+  post failed does not upload the same file a second time.
 
 Every moment is stored as ISO 8601 text in UTC, so text order is time order. The schema is
 described in `docs/reference/state-database.md`; a test keeps the two in step.
@@ -120,6 +122,17 @@ class ErrorNotification:
     """When a later run succeeded; from then on the same error is sent again."""
 
 
+@dataclass(frozen=True, slots=True)
+class Upload:
+    """One ingested PDF uploaded to the base folder."""
+
+    id: int
+    sha256: str
+    path: str
+    """Where it was uploaded, relative to the base folder."""
+    uploaded_at: datetime
+
+
 # Migration i brings the schema from user_version i to i + 1. Only ever append.
 _MIGRATIONS: tuple[str, ...] = (
     """
@@ -187,6 +200,15 @@ _MIGRATIONS: tuple[str, ...] = (
         id           INTEGER PRIMARY KEY CHECK (id = 1),
         first_run_at TEXT NOT NULL
     );
+    """,
+    """
+    CREATE TABLE uploads (
+        id          INTEGER PRIMARY KEY,
+        sha256      TEXT NOT NULL,
+        path        TEXT NOT NULL,
+        uploaded_at TEXT NOT NULL
+    );
+    CREATE INDEX uploads_sha256 ON uploads (sha256);
     """,
 )
 
@@ -480,6 +502,33 @@ class Store:
             (_utc(at),),
         )
 
+    # Uploads
+
+    def record_upload(self, sha256: str, path: str, at: datetime) -> Upload:
+        """Record that the PDF with this SHA-256 was uploaded to `path` (right after rclone)."""
+        cursor = self._conn.execute(
+            "INSERT INTO uploads (sha256, path, uploaded_at) VALUES (?, ?, ?)",
+            (sha256, path, _utc(at)),
+        )
+        assert cursor.lastrowid is not None
+        upload = self._upload("WHERE id = ?", (cursor.lastrowid,))
+        assert upload is not None
+        return upload
+
+    def last_upload(self, sha256: str) -> Upload | None:
+        """The latest upload of the PDF with this SHA-256, if any."""
+        return self._upload("WHERE sha256 = ?", (sha256,))
+
+    def _upload(self, where: str, params: tuple) -> Upload | None:
+        row = self._conn.execute(
+            f"SELECT id, sha256, path, uploaded_at FROM uploads {where} ORDER BY id DESC LIMIT 1",
+            params,
+        ).fetchone()
+        if row is None:
+            return None
+        upload_id, sha256, path, uploaded_at = row
+        return Upload(upload_id, sha256, path, datetime.fromisoformat(uploaded_at))
+
     # Error notifications
 
     def error_notified(self, week: IsoWeek, step: str, error: str) -> bool:
@@ -587,5 +636,6 @@ __all__ = [
     "SentStep",
     "Store",
     "StoreError",
+    "Upload",
     "WeeklyCheck",
 ]

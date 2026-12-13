@@ -41,6 +41,7 @@ def test_migrates_empty_db(tmp_path: Path) -> None:
         "posts",
         "seen_files",
         "service_state",
+        "uploads",
         "weekly_checks",
     ]
     conn.close()
@@ -69,7 +70,7 @@ def test_migrates_version_1(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == SCHEMA_VERSION == 4
+        assert store.schema_version == SCHEMA_VERSION == 5
         assert [post.file_name for post in store.posts()] == ["a.pdf"]
         assert store.error_notifications() == []
 
@@ -292,3 +293,16 @@ def test_error_notifications() -> None:
         store.record_error_notification(WEEK, "fetch", "boom", later, 9)
         assert store.error_notified(WEEK, "fetch", "boom")
         assert [n.message_id for n in store.error_notifications()] == [7, 8, 9]
+
+
+def test_uploads() -> None:
+    with Store(":memory:") as store:
+        assert store.last_upload(SHA) is None
+        first = store.record_upload(SHA, "2026-KW51_Plan.pdf", T0)
+        assert (first.sha256, first.path, first.uploaded_at) == (SHA, "2026-KW51_Plan.pdf", T0)
+        later = T0 + timedelta(hours=1)
+        store.record_upload(SHA, "2026-KW51_Plan_2.pdf", later)
+        last = store.last_upload(SHA)
+        assert last is not None
+        assert (last.path, last.uploaded_at) == ("2026-KW51_Plan_2.pdf", later)
+        assert store.last_upload("0" * 64) is None

@@ -243,3 +243,88 @@ def test_sha256_file(tmp_path: Path) -> None:
     data = b"%PDF-1.4" * 50_000
     path.write_bytes(data)
     assert sha256_file(path) == hashlib.sha256(data).hexdigest()
+
+
+# --- upload ----------------------------------------------------------------------------------
+
+
+def test_upload_command(tmp_path: Path) -> None:
+    local = tmp_path / "Wochenplan.pdf"
+    local.write_bytes(b"%PDF upload")
+    runner = FakeRunner()
+    uploaded = RcloneSource("pcloud:", "Kita/Plan", runner).upload(
+        local, "2026-KW51_Wochenplan.pdf"
+    )
+    assert runner.calls == [
+        [
+            "rclone",
+            "copyto",
+            "--immutable",
+            str(local),
+            "pcloud:Kita/Plan/2026-KW51_Wochenplan.pdf",
+        ]
+    ]
+    assert uploaded.path == uploaded.name == "2026-KW51_Wochenplan.pdf"
+    assert uploaded.size == len(b"%PDF upload")
+    assert uploaded.mod_time.tzinfo is UTC
+
+
+@pytest.mark.parametrize("path", ["", "../x.pdf", "a/../x.pdf", "/"])
+def test_upload_refuses_unusable_path(tmp_path: Path, path: str) -> None:
+    runner = FakeRunner()
+    with pytest.raises(SourceError, match="upload: unusable remote path"):
+        RcloneSource("pcloud:", "", runner).upload(tmp_path / "a.pdf", path)
+    assert runner.calls == []
+
+
+def test_upload_failure_names_the_step(tmp_path: Path) -> None:
+    error = subprocess.CalledProcessError(1, ["rclone"], stderr="ERROR : can't copy: exists\n")
+    with pytest.raises(SourceError, match="upload: rclone failed with exit code 1: ERROR"):
+        RcloneSource("pcloud:", "", FakeRunner(error=error)).upload(tmp_path / "a.pdf", "a.pdf")
+
+
+EXISTS_LSJSON = """[
+{"Path":"2026-KW51_Wochenplan.pdf","Name":"2026-KW51_Wochenplan.pdf","Size":1,
+ "ModTime":"2026-12-14T09:00:00Z","IsDir":false},
+{"Path":"Archiv","Name":"Archiv","Size":-1,"ModTime":"2026-12-14T09:00:00Z","IsDir":true}
+]"""
+
+
+def test_exists_command() -> None:
+    runner = FakeRunner(EXISTS_LSJSON)
+    source = RcloneSource("pcloud:", "Kita", runner)
+    assert source.exists("2026-KW51_Wochenplan.pdf")
+    assert source.exists("2026-kw51_wochenplan.PDF")  # case is ignored
+    assert source.exists("Archiv")  # a folder blocks the name too
+    assert not source.exists("2026-KW51_Wochenplan_2.pdf")
+    assert runner.calls[0] == ["rclone", "lsjson", "pcloud:Kita"]
+    source.exists("2026/a.pdf")
+    assert runner.calls[-1] == ["rclone", "lsjson", "pcloud:Kita/2026"]
+
+
+def test_exists_missing_folder_is_false() -> None:
+    error = subprocess.CalledProcessError(3, ["rclone"], stderr="ERROR : directory not found\n")
+    assert not RcloneSource("pcloud:", "Kita", FakeRunner(error=error)).exists("a.pdf")
+
+
+def test_exists_other_failure_raises() -> None:
+    error = subprocess.CalledProcessError(1, ["rclone"], stderr="ERROR : network down\n")
+    with pytest.raises(SourceError, match="upload: rclone failed with exit code 1"):
+        RcloneSource("pcloud:", "Kita", FakeRunner(error=error)).exists("a.pdf")
+
+
+def test_exists_bad_output() -> None:
+    with pytest.raises(SourceError, match="upload: cannot parse"):
+        RcloneSource("pcloud:", "Kita", FakeRunner("not json")).exists("a.pdf")
+
+
+def test_fake_source_upload_is_listed(tmp_path: Path) -> None:
+    local = tmp_path / "a.pdf"
+    local.write_bytes(b"data")
+    source = FakeSource(upload_time=NOW)
+    uploaded = source.upload(local, "b.pdf")
+    assert source.list() == [uploaded]
+    assert uploaded.mod_time == NOW
+    assert source.exists("B.pdf")
+    with pytest.raises(SourceError):
+        source.upload(local, "b.pdf")

@@ -9,6 +9,8 @@ from kita_service.templates import (
     CAPTION_LIMIT,
     ERROR_ONLY,
     ERROR_VARIABLES,
+    INGEST_NAME_VARIABLES,
+    INGEST_ONLY,
     MESSAGE_VARIABLES,
     NOTICE_VARIABLES,
     STAMP_ONLY,
@@ -39,7 +41,9 @@ def render(source: str, now: datetime | None = None, **kw: object) -> str:
 
 def test_values_table_matches() -> None:
     assert set(values(datetime(2026, 1, 1, tzinfo=UTC))) == MESSAGE_VARIABLES
-    assert set(VARIABLES) == STAMP_VARIABLES | ERROR_VARIABLES
+    assert set(VARIABLES) == STAMP_VARIABLES | ERROR_VARIABLES | INGEST_NAME_VARIABLES
+    assert INGEST_NAME_VARIABLES == TIME_VARIABLES | INGEST_ONLY
+    assert not INGEST_ONLY & STAMP_VARIABLES
     assert STAMP_VARIABLES == MESSAGE_VARIABLES | STAMP_ONLY
     assert not MESSAGE_VARIABLES & STAMP_ONLY
     assert ERROR_VARIABLES == TIME_VARIABLES | ERROR_ONLY

@@ -18,6 +18,8 @@ class FailedStep(StrEnum):
     Adding a step is adding a member here (and a row in `docs/how-to/operate/troubleshoot.md`).
     """
 
+    UPLOAD = "upload"
+    """Ingesting a PDF: reading it, choosing its name in the base folder, uploading it."""
     FETCH = "fetch"
     """Listing the remote folder, fetching and hashing a file, looking it up in the state."""
     RENDER = "render"
