@@ -118,18 +118,36 @@ def check_post(steps: Sequence[Step]) -> None:
         raise PostError("cannot send the post: " + "; ".join(problems))
 
 
+def step_keys(steps: Sequence[Step]) -> list[str]:
+    """The state database's key of each step: `photo`, `album:1`, `album:2`, …, `document`.
+
+    Deterministic for the same PDF, so a resumed post knows which steps were already sent.
+    """
+    keys: list[str] = []
+    albums = 0
+    for step in steps:
+        if step.kind is Kind.ALBUM:
+            albums += 1
+            keys.append(f"{Kind.ALBUM}:{albums}")
+        else:
+            keys.append(str(step.kind))
+    return keys
+
+
+def send_step(client: TelegramClient, chat_id: str, step: Step) -> list[int]:
+    """Send one planned message (or album); the ids of the sent message(s)."""
+    match step.kind:
+        case Kind.PHOTO:
+            return [client.send_photo(chat_id, step.files[0], step.caption)]
+        case Kind.ALBUM:
+            return list(client.send_media_group(chat_id, step.files, step.caption))
+        case Kind.DOCUMENT:
+            return [client.send_document(chat_id, step.files[0], step.caption)]
+
+
 def send_post(client: TelegramClient, chat_id: str, steps: Sequence[Step]) -> list[int]:
     """Send the planned messages in order; the ids of every sent message."""
-    ids: list[int] = []
-    for step in steps:
-        match step.kind:
-            case Kind.PHOTO:
-                ids.append(client.send_photo(chat_id, step.files[0], step.caption))
-            case Kind.ALBUM:
-                ids.extend(client.send_media_group(chat_id, step.files, step.caption))
-            case Kind.DOCUMENT:
-                ids.append(client.send_document(chat_id, step.files[0], step.caption))
-    return ids
+    return [message_id for step in steps for message_id in send_step(client, chat_id, step)]
 
 
 def _file_problems(kind: Kind, path: Path) -> list[str]:
@@ -214,5 +232,7 @@ __all__ = [
     "jpeg_size",
     "plan_post",
     "send_post",
+    "send_step",
     "split_albums",
+    "step_keys",
 ]
