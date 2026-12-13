@@ -63,3 +63,17 @@ template = "⚠️ kita-service: {{ step }} failed — {{ error }}"
 # /ingest) was posted that week. Not an error. A Jinja2 template with the time variables
 # (`date`, `iso_week`, `iso_year`, …). An empty text sends no notice.
 nothing_new = "Diese Woche keine neue PDF gefunden."
+
+[schedule]
+# When `kita-service run` does the weekly folder check: on this weekday ("monday" … "sunday") at
+# this time ("HH:MM", in `timezone` above; DST is handled).
+weekday = "sunday"
+time = "18:00"
+# If the service was not running at that time, a check that has not completed is still run
+# this long afterwards (less than 7 days). Durations are numbers with d, h, m or s: "48h",
+# "30m", "1h30m". When the window ends without a completed check, one error message is sent.
+catch_up = "48h"
+# How long to wait before trying a failed check again, within the catch-up window.
+retry_interval = "30m"
+# How often the service looks at what is due (1s to 1h).
+tick = "60s"

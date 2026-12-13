@@ -1,3 +1,4 @@
+from datetime import time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -8,13 +9,17 @@ from kita_service.config import (
     ConfigError,
     RcloneLocation,
     RenderConfig,
+    ScheduleConfig,
     SourceConfig,
     TelegramConfig,
     TelegramSettings,
     config_path,
+    format_duration,
+    health_port,
     load_config,
     log_level,
     parse_config,
+    parse_duration,
     rclone_location,
     telegram_settings,
     work_dir,
@@ -343,3 +348,71 @@ def test_errors_and_notices_values() -> None:
 def test_errors_and_notices_invalid(data: dict, match: str) -> None:
     with pytest.raises(ConfigError, match=match):
         parse_config(data)
+
+
+def test_schedule_defaults() -> None:
+    schedule = parse_config({}).schedule
+    assert schedule == ScheduleConfig()
+    assert (schedule.weekday, schedule.weekday_name, schedule.at) == (7, "sunday", time(18, 0))
+    assert schedule.catch_up == timedelta(hours=48)
+    assert schedule.retry_interval == timedelta(minutes=30)
+    assert schedule.tick == timedelta(seconds=60)
+
+
+def test_schedule_values() -> None:
+    schedule = parse_config(
+        {
+            "schedule": {
+                "weekday": " Monday ",
+                "time": "07:05",
+                "catch_up": "1d12h",
+                "retry_interval": "1h30m",
+                "tick": "10s",
+            }
+        }
+    ).schedule
+    assert schedule == ScheduleConfig(
+        weekday=1,
+        at=time(7, 5),
+        catch_up=timedelta(hours=36),
+        retry_interval=timedelta(minutes=90),
+        tick=timedelta(seconds=10),
+    )
+
+
+@pytest.mark.parametrize(
+    ("schedule", "match"),
+    [
+        ({"weekday": "mon"}, "schedule.weekday: must be one of monday"),
+        ({"weekday": 1}, "schedule.weekday"),
+        ({"time": "24:00"}, r"schedule.time: must be HH:MM"),
+        ({"time": "7:00"}, r"schedule.time: must be HH:MM"),
+        ({"time": 1800}, r"schedule.time"),
+        ({"catch_up": "48"}, "schedule.catch_up: must be a duration"),
+        ({"catch_up": "0h"}, "schedule.catch_up: must be more than 0 and less than 7 days"),
+        ({"catch_up": "7d"}, "schedule.catch_up: must be more than 0 and less than 7 days"),
+        ({"retry_interval": "0s"}, "schedule.retry_interval: must be more than 0"),
+        ({"tick": "2h"}, "schedule.tick: must be between 1s and 1h"),
+        ({"tick": "0s"}, "schedule.tick: must be between 1s and 1h"),
+        ({"every": "week"}, "schedule: unknown key"),
+    ],
+)
+def test_schedule_invalid(schedule: dict[str, object], match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"schedule": schedule})
+
+
+def test_durations() -> None:
+    assert parse_duration("2d3h4m5s", "x") == timedelta(days=2, hours=3, minutes=4, seconds=5)
+    assert format_duration(timedelta(hours=48)) == "48h"
+    assert format_duration(timedelta(minutes=90)) == "1h30m"
+    assert format_duration(timedelta()) == "0s"
+
+
+def test_health_port() -> None:
+    assert health_port({}) == 8081
+    assert health_port({"KITA_HEALTH_PORT": " 9000 "}) == 9000
+    assert health_port({"KITA_HEALTH_PORT": "0"}) == 0
+    for bad in ("-1", "65536", "http"):
+        with pytest.raises(ConfigError, match="KITA_HEALTH_PORT"):
+            health_port({"KITA_HEALTH_PORT": bad})

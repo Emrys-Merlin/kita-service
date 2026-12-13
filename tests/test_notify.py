@@ -157,7 +157,14 @@ def test_step_failure_sends_one_error(
 
 
 def test_every_step_is_covered() -> None:
-    assert [str(step) for step in FailedStep] == ["fetch", "render", "stamp", "message", "send"]
+    assert [str(step) for step in FailedStep] == [
+        "fetch",
+        "render",
+        "stamp",
+        "message",
+        "send",
+        "schedule",
+    ]
 
 
 def test_pdf_run_reports_too(workdir: Path) -> None:

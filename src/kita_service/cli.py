@@ -1,13 +1,17 @@
-"""The `kita-service` command: `once` and `check-config`."""
+"""The `kita-service` command: `run`, `once`, `health` and `check-config`."""
 
 import argparse
+import asyncio
 import logging
 import os
+import signal
 import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
+
+import httpx
 
 import kita_service
 from kita_service.clock import Clock, SystemClock
@@ -16,6 +20,8 @@ from kita_service.config import (
     ConfigError,
     config_path,
     db_path,
+    format_duration,
+    health_port,
     load_config,
     log_level,
     rclone_location,
@@ -23,11 +29,14 @@ from kita_service.config import (
     work_dir,
 )
 from kita_service.errors import StepFailed
+from kita_service.health import PATH as HEALTH_PATH
 from kita_service.message import render_message
 from kita_service.notify import Notifier, report_failure, run_succeeded
 from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_file
 from kita_service.post import PostError
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError
+from kita_service.schedule import next_slot
+from kita_service.service import Service
 from kita_service.source import (
     RcloneSource,
     Source,
@@ -50,6 +59,11 @@ from kita_service.templates import (
 
 DEFAULT_OUT = "out"
 PAGES_DIR = "pages"
+HEALTH_TIMEOUT = 5.0
+# Shorter than one week plus the catch-up window, a file can age out between two checks.
+WEEK_DAYS = 7
+
+logger = logging.getLogger(__name__)
 
 
 def main(
@@ -73,6 +87,12 @@ def main(
         _setup_logging(environ)
         path = config_path(environ)
         match args.command:
+            case "health":
+                return _health(environ)
+            case "run":
+                config = load_config(path)
+                renderer = renderer or PdftoppmRenderer()
+                return _run(config, environ, renderer, source, clock, telegram)
             case "once":
                 config = load_config(path)
                 renderer = renderer or PdftoppmRenderer()
@@ -106,10 +126,16 @@ def _parser() -> argparse.ArgumentParser:
         description="Weekly group post helper: turns the new PDFs in a pCloud folder into "
         "Telegram posts (page images and the PDF), ready to forward by hand.",
         epilog="Configured by env vars: KITA_CONFIG, KITA_LOG_LEVEL, KITA_RCLONE_REMOTE, "
-        "KITA_RCLONE_PATH, KITA_WORK_DIR, KITA_DB, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.",
+        "KITA_RCLONE_PATH, KITA_WORK_DIR, KITA_DB, KITA_HEALTH_PORT, TELEGRAM_BOT_TOKEN, "
+        "TELEGRAM_CHAT_ID.",
     )
     parser.add_argument("--version", action="version", version=kita_service.__version__)
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    sub.add_parser(
+        "run",
+        help="run the service until SIGTERM or SIGINT: the weekly check on its schedule, "
+        "the health endpoint",
+    )
     once = sub.add_parser("once", help="run the folder check once: post every new file (or --pdf)")
     once.add_argument("--dry-run", action="store_true", help="send and record nothing")
     once.add_argument(
@@ -124,6 +150,11 @@ def _parser() -> argparse.ArgumentParser:
         "--out",
         type=Path,
         help="output folder (default: out with --dry-run, else KITA_WORK_DIR/pages)",
+    )
+    sub.add_parser(
+        "health",
+        help="ask the running service whether it is healthy (GET /health on KITA_HEALTH_PORT); "
+        "exit code 0 when it is up, 1 when it is down or does not answer",
     )
     sub.add_parser("check-config", help="validate the config file and print the settings")
     return parser
@@ -192,6 +223,83 @@ def _once(
     return 0
 
 
+def _run(
+    config: Config,
+    environ: Mapping[str, str],
+    renderer: PageRenderer,
+    source: Source | None,
+    clock: Clock,
+    telegram: TelegramClient | None,
+) -> int:
+    """The long-running service, until SIGTERM or SIGINT (exit code 0)."""
+    settings = telegram_settings(environ)
+    port = health_port(environ)
+    if source is None:
+        location = rclone_location(environ)
+        source = RcloneSource(location.remote, location.path)
+    work = work_dir(environ)
+    store = Store(db_path(environ))
+    client = telegram or BotApiClient(settings.token)
+    try:
+        echo = logger.info
+        pipeline = Pipeline(config, store, renderer, clock, client, settings.chat_id, echo)
+        notifier = Notifier(config, store, clock, client, settings.chat_id, (settings.token,), echo)
+        service = Service(config, store, pipeline, notifier, source, work, work / PAGES_DIR, clock)
+        schedule = config.schedule
+        logger.info(
+            "kita-service %s starting: weekly check on %s at %s (%s), catch-up %s",
+            kita_service.__version__,
+            schedule.weekday_name,
+            f"{schedule.at:%H:%M}",
+            config.timezone.key,
+            format_duration(schedule.catch_up),
+        )
+        asyncio.run(_serve(service, port))
+    finally:
+        store.close()
+        if isinstance(client, BotApiClient):
+            client.close()
+    return 0
+
+
+async def _serve(service: Service, port: int) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        await service.run(stop, health_port=port)
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.remove_signal_handler(sig)
+
+
+def _health(environ: Mapping[str, str]) -> int:
+    """Print the service's health; 0 when it is up."""
+    port = health_port(environ)
+    if port == 0:
+        print("kita-service: the health endpoint is off (KITA_HEALTH_PORT=0)", file=sys.stderr)
+        return 1
+    url = f"http://localhost:{port}{HEALTH_PATH}"
+    try:
+        # No proxy from the environment: the service is on this host.
+        response = httpx.get(url, timeout=HEALTH_TIMEOUT, trust_env=False)
+        body = response.json()
+    except (httpx.HTTPError, ValueError) as e:
+        print(f"kita-service: no answer from {url}: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    if not isinstance(body, dict):
+        print(f"kita-service: unexpected answer from {url}: {response.text[:200]}", file=sys.stderr)
+        return 1
+    status = body.get("status", "unknown")
+    print(f"{status} (HTTP {response.status_code}, version {body.get('version', '?')})")
+    for reason in body.get("reasons", []):
+        print(f"  down: {reason}")
+    for warning in body.get("warnings", []):
+        print(f"  warning: {warning}")
+    return 0 if response.status_code == 200 and status == "up" else 1
+
+
 def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock: Clock) -> int:
     print(f"Config file: {path}")
     print(f"Timezone: {config.timezone.key}")
@@ -205,6 +313,13 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
             print, "Stamp text (example values, page 1)", _stamp_preview(config, clock, message)
         )
     print(f"Telegram: {_telegram_line(config, environ)}")
+    print(f"Schedule: {_schedule_line(config)}")
+    nxt = next_slot(config.schedule, config.timezone, clock.now())
+    print(f"Next scheduled check: {nxt:%Y-%m-%d %H:%M %Z}")
+    if (warning := _max_age_warning(config)) is not None:
+        print(f"Warning: {warning}")
+    port = health_port(environ)
+    print(f"Health endpoint: {f'port {port}, path {HEALTH_PATH}' if port else 'off'}")
     print(f"Log level: {log_level(environ)}")
     print(f"Config OK: {path}")
     return 0
@@ -256,6 +371,28 @@ def _source_line(config: Config, environ: Mapping[str, str], clock: Clock) -> st
         return f"{line}, any age"
     since = (clock.now() - timedelta(days=days)).astimezone(config.timezone)
     return f"{line}, modified since {since:%Y-%m-%d %H:%M %Z} ({days} day(s))"
+
+
+def _schedule_line(config: Config) -> str:
+    schedule = config.schedule
+    return (
+        f"weekly check on {schedule.weekday_name} at {schedule.at:%H:%M} "
+        f"({config.timezone.key}), catch-up {format_duration(schedule.catch_up)}, "
+        f"retry every {format_duration(schedule.retry_interval)}, "
+        f"tick {format_duration(schedule.tick)}"
+    )
+
+
+def _max_age_warning(config: Config) -> str | None:
+    """A warning if a file can age out of `source.max_age_days` between two weekly checks."""
+    days = config.source.max_age_days
+    gap = timedelta(days=WEEK_DAYS) + config.schedule.catch_up
+    if not days or timedelta(days=days) >= gap:
+        return None
+    return (
+        f"source.max_age_days ({days}) is shorter than one week plus schedule.catch_up "
+        f"({gap / timedelta(days=1):g} days): a file can age out between two weekly checks"
+    )
 
 
 def _telegram_line(config: Config, environ: Mapping[str, str]) -> str:
