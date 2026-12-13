@@ -9,11 +9,14 @@ from kita_service.config import (
     RcloneLocation,
     RenderConfig,
     SourceConfig,
+    TelegramConfig,
+    TelegramSettings,
     config_path,
     load_config,
     log_level,
     parse_config,
     rclone_location,
+    telegram_settings,
     work_dir,
 )
 
@@ -155,6 +158,50 @@ def test_rclone_remote_required(env: dict) -> None:
 def test_work_dir(tmp_path: Path) -> None:
     assert work_dir({"KITA_WORK_DIR": str(tmp_path)}) == tmp_path
     assert work_dir({}).parts[-2:] == ("kita-service", "work")
+
+
+def test_telegram_send_pdf() -> None:
+    assert parse_config({}).telegram == TelegramConfig(send_pdf=True)
+    assert parse_config({"telegram": {"send_pdf": False}}).telegram == TelegramConfig(False)
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ({"send_pdf": "no"}, "telegram.send_pdf: must be true or false"),
+        ({"send_pdf": 0}, "telegram.send_pdf: must be true or false"),
+        ({"chat_id": 1}, "telegram.chat_id"),
+    ],
+)
+def test_telegram_invalid(table: dict[str, object], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        parse_config({"telegram": table})
+
+
+TOKEN = "123456:SECRET-token_value"
+
+
+@pytest.mark.parametrize("chat_id", ["123456789", "-1001234567890", "@my_channel"])
+def test_telegram_settings(chat_id: str) -> None:
+    settings = telegram_settings({"TELEGRAM_BOT_TOKEN": f" {TOKEN} ", "TELEGRAM_CHAT_ID": chat_id})
+    assert settings == TelegramSettings(token=TOKEN, chat_id=chat_id)
+    assert TOKEN not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({}, "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set"),
+        ({"TELEGRAM_BOT_TOKEN": TOKEN, "TELEGRAM_CHAT_ID": " "}, "TELEGRAM_CHAT_ID not set"),
+        ({"TELEGRAM_BOT_TOKEN": "abc/def", "TELEGRAM_CHAT_ID": "1"}, "does not look like"),
+        ({"TELEGRAM_BOT_TOKEN": TOKEN, "TELEGRAM_CHAT_ID": "me"}, "TELEGRAM_CHAT_ID must be"),
+    ],
+)
+def test_telegram_settings_invalid(env: dict[str, str], message: str) -> None:
+    with pytest.raises(ConfigError, match=message) as e:
+        telegram_settings(env)
+    assert TOKEN not in str(e.value)
+    assert "abc/def" not in str(e.value)
 
 
 def test_message_template_multiline() -> None:

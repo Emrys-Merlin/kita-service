@@ -25,3 +25,7 @@ max_age_days = 14
 # A multi-line TOML string ("""…""") gives a multi-line message. `note` is the optional text
 # given with `/ingest <text>` or `kita-service ingest --note TEXT`, empty otherwise.
 template = "KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"
+
+[telegram]
+# Send the original PDF as a document after the page images.
+send_pdf = true

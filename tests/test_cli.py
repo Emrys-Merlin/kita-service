@@ -5,12 +5,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from fakes import FakeRenderer, FakeSource
+from fakes import FakeRenderer, FakeSource, tiny_jpeg
 
 from kita_service.cli import main
 from kita_service.clock import FixedClock
 from kita_service.render import RenderError
 from kita_service.source import RcloneSource, RemoteFiles, SourceError
+from kita_service.telegram import FakeTelegramClient, TelegramError
 
 EXAMPLE = (Path(__file__).parent.parent / "config.example.toml").read_text()
 
@@ -49,9 +50,169 @@ def test_custom_out(workdir: Path) -> None:
     assert (workdir / "x" / "y" / "page-1.jpg").is_file()
 
 
-def test_once_without_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["once", "--pdf", "in.pdf"], {}, FakeRenderer()) == 2
-    assert "not implemented" in capsys.readouterr().err
+TOKEN = "123456:SECRET-token_value"
+TELEGRAM_ENV = {"TELEGRAM_BOT_TOKEN": TOKEN, "TELEGRAM_CHAT_ID": "987654321"}
+
+
+@pytest.mark.parametrize(
+    ("env", "missing"),
+    [
+        ({}, "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set"),
+        ({"TELEGRAM_CHAT_ID": "1"}, "TELEGRAM_BOT_TOKEN not set"),
+        ({"TELEGRAM_BOT_TOKEN": TOKEN}, "TELEGRAM_CHAT_ID not set"),
+    ],
+)
+def test_send_needs_telegram_env(
+    env: dict[str, str], missing: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    renderer, telegram = FakeRenderer(), FakeTelegramClient()
+    code = main(["once", "--pdf", "in.pdf"], env, renderer, None, CLOCK, telegram)
+    assert code == 2
+    err = capsys.readouterr().err
+    assert missing in err
+    assert TOKEN not in err
+    assert renderer.calls == []
+    assert telegram.calls == []
+
+
+def test_send_bad_token_not_echoed(capsys: pytest.CaptureFixture[str]) -> None:
+    env = {"TELEGRAM_BOT_TOKEN": "not a token", "TELEGRAM_CHAT_ID": "1"}
+    assert main(["once", "--pdf", "in.pdf"], env, FakeRenderer()) == 2
+    err = capsys.readouterr().err
+    assert "does not look like a bot token" in err
+    assert "not a token" not in err
+
+
+def test_send_local_pdf(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    telegram = FakeTelegramClient()
+    env = {**TELEGRAM_ENV, "KITA_WORK_DIR": str(workdir / "work")}
+    assert main(["once", "--pdf", "in.pdf"], env, FakeRenderer(11), None, CLOCK, telegram) == 0
+    pages = workdir / "work" / "pages"
+    assert [(c.method, len(c.files)) for c in telegram.calls] == [
+        ("sendMediaGroup", 6),
+        ("sendMediaGroup", 5),
+        ("sendDocument", 1),
+    ]
+    assert telegram.calls[0].files[0] == pages / "page-1.jpg"
+    assert telegram.calls[2].files == (Path("in.pdf"),)
+    assert all(c.chat_id == "987654321" for c in telegram.calls)
+    # The rendered message is the caption of the very first item only.
+    assert [c.caption for c in telegram.calls] == ["KW 51/2026", None, None]
+    out = capsys.readouterr().out
+    assert "Sent in.pdf: 12 message(s)" in out
+    assert "Dry run" not in out
+    assert (pages / "message.txt").read_text() == "KW 51/2026\n"
+    assert not (pages / "plan.txt").exists()
+
+
+def test_send_caption_from_template(workdir: Path) -> None:
+    template = '"""{{ file_name }}: {{ pages }} Seiten\nKW {{ iso_week }}"""'
+    (workdir / "config.toml").write_text(f"[message]\ntemplate = {template}\n")
+    telegram = FakeTelegramClient()
+    assert (
+        main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, FakeRenderer(1), None, CLOCK, telegram) == 0
+    )
+    assert [(c.method, c.caption) for c in telegram.calls] == [
+        ("sendPhoto", "in: 1 Seiten\nKW 51"),
+        ("sendDocument", None),
+    ]
+
+
+def test_send_empty_message_means_no_caption(workdir: Path) -> None:
+    (workdir / "config.toml").write_text('[message]\ntemplate = ""\n')
+    telegram = FakeTelegramClient()
+    assert (
+        main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, FakeRenderer(2), None, CLOCK, telegram) == 0
+    )
+    assert [c.caption for c in telegram.calls] == [None, None]
+
+
+def test_send_without_pdf(workdir: Path) -> None:
+    (workdir / "config.toml").write_text("[telegram]\nsend_pdf = false\n")
+    telegram = FakeTelegramClient()
+    args = ["once", "--pdf", "in.pdf", "--out", "o"]
+    assert main(args, TELEGRAM_ENV, FakeRenderer(1), None, CLOCK, telegram) == 0
+    assert [c.method for c in telegram.calls] == ["sendPhoto"]
+    assert telegram.calls[0].files == (Path("o/page-1.jpg"),)
+
+
+def test_send_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = FakeSource()
+    source.add("b.pdf", NOW - timedelta(hours=1))
+    source.add("a.pdf", NOW - timedelta(days=1))
+    telegram = FakeTelegramClient()
+    env = {**remote_env(workdir), **TELEGRAM_ENV}
+    assert main(["once"], env, FakeRenderer(2), source, CLOCK, telegram) == 0
+    assert [(c.method, c.files[-1].name) for c in telegram.calls] == [
+        ("sendMediaGroup", "page-2.jpg"),
+        ("sendDocument", "a.pdf"),
+        ("sendMediaGroup", "page-2.jpg"),
+        ("sendDocument", "b.pdf"),
+    ]
+    assert telegram.calls[0].files[0] == workdir / "work" / "pages" / "a" / "page-1.jpg"
+    out = capsys.readouterr().out
+    assert "2 file(s) on the remote" in out
+    assert out.index("Sent a.pdf: 3 message(s)") < out.index("Sent b.pdf: 3 message(s)")
+
+
+def test_send_checks_every_post_first(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A page over Telegram's limits in the second file means nothing is sent at all."""
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1))
+    source.add("b.pdf", NOW - timedelta(hours=1))
+
+    class BigSecond(FakeRenderer):
+        def render(self, pdf: Path, out_dir: Path, dpi: int, jpeg_quality: int) -> list[Path]:
+            self.image = tiny_jpeg(6000, 6000) if pdf.name == "b.pdf" else tiny_jpeg()
+            return super().render(pdf, out_dir, dpi, jpeg_quality)
+
+    telegram = FakeTelegramClient()
+    env = {**remote_env(workdir), **TELEGRAM_ENV}
+    assert main(["once"], env, BigSecond(2), source, CLOCK, telegram) == 1
+    assert telegram.calls == []
+    err = capsys.readouterr().err
+    assert "cannot send the post: page-1.jpg is 6000x6000 px" in err
+
+
+def test_send_telegram_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    telegram = FakeTelegramClient()
+    telegram.fail_on = "sendDocument"
+    telegram.error = TelegramError("sendDocument", "Request Entity Too Large", 413)
+    code = main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, FakeRenderer(3), None, CLOCK, telegram)
+    assert code == 1
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup"]
+    err = capsys.readouterr().err
+    assert "telegram sendDocument failed 413: Request Entity Too Large" in err
+
+
+def test_dry_run_writes_plan(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    telegram = FakeTelegramClient()
+    assert (
+        main(["once", "--dry-run", "--pdf", "in.pdf"], {}, FakeRenderer(21), None, CLOCK, telegram)
+        == 0
+    )
+    assert (workdir / "out" / "plan.txt").read_text() == (
+        "album 1: pages 1-7, with caption\n"
+        "album 2: pages 8-14\n"
+        "album 3: pages 15-21\n"
+        "document: in.pdf\n"
+        "caption:\n"
+        "  KW 51/2026\n"
+    )
+    assert (workdir / "out" / "message.txt").read_text() == "KW 51/2026\n"
+    out = capsys.readouterr().out
+    assert "Dry run: plan (out/plan.txt):\n  album 1: pages 1-7, with caption\n" in out
+    assert telegram.calls == []
+
+
+def test_dry_run_plan_per_remote_file(workdir: Path) -> None:
+    (workdir / "config.toml").write_text("[telegram]\nsend_pdf = false\n")
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1))
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    assert (workdir / "out" / "a" / "plan.txt").read_text() == (
+        "photo: page 1, with caption\ncaption:\n  KW 51/2026\n"
+    )
 
 
 def test_missing_pdf(capsys: pytest.CaptureFixture[str]) -> None:
@@ -73,6 +234,18 @@ def test_check_config_ok(capsys: pytest.CaptureFixture[str]) -> None:
     assert "150 dpi" in out
     assert "Source: files matching '*.pdf' in (KITA_RCLONE_REMOTE not set)" in out
     assert "Log level: INFO" in out
+    assert (
+        "Telegram: page images, then the PDF; TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set"
+        in out
+    )
+
+
+def test_check_config_telegram(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text("[telegram]\nsend_pdf = false\n")
+    assert main(["check-config"], TELEGRAM_ENV) == 0
+    out = capsys.readouterr().out
+    assert "Telegram: page images only; bot and chat set" in out
+    assert TOKEN not in out
 
 
 def test_check_config_kita_config(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:

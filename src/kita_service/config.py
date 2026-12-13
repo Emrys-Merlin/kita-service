@@ -4,6 +4,7 @@ Everything is validated at load time, so a bad config fails on startup instead o
 18:00. All settings objects are frozen.
 """
 
+import re
 import tempfile
 import tomllib
 from collections.abc import Mapping
@@ -59,6 +60,13 @@ class MessageConfig:
 
 
 @dataclass(frozen=True)
+class TelegramConfig:
+    """What a post contains besides the page images."""
+
+    send_pdf: bool = True
+
+
+@dataclass(frozen=True)
 class Config:
     """The whole config file."""
 
@@ -66,6 +74,7 @@ class Config:
     render: RenderConfig = field(default_factory=RenderConfig)
     source: SourceConfig = field(default_factory=SourceConfig)
     message: MessageConfig = field(default_factory=MessageConfig)
+    telegram: TelegramConfig = field(default_factory=TelegramConfig)
 
 
 @dataclass(frozen=True)
@@ -74,6 +83,18 @@ class RcloneLocation:
 
     remote: str
     path: str
+
+
+@dataclass(frozen=True)
+class TelegramSettings:
+    """The bot and the chat it sends to (env vars). The token never appears in `repr`."""
+
+    token: str = field(repr=False)
+    chat_id: str
+
+
+_TOKEN = re.compile(r"\d+:[A-Za-z0-9_-]+")
+_CHAT_ID = re.compile(r"-?\d+|@[A-Za-z0-9_]{5,}")
 
 
 def config_path(environ: Mapping[str, str]) -> Path:
@@ -101,13 +122,14 @@ def load_config(path: Path) -> Config:
 
 def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate the parsed TOML `data`; missing keys take their defaults."""
-    _reject_unknown(data, {"timezone", "render", "source", "message"}, "config")
+    _reject_unknown(data, {"timezone", "render", "source", "message", "telegram"}, "config")
     timezone = _timezone(data.get("timezone", DEFAULT_TIMEZONE))
     return Config(
         timezone=timezone,
         render=_render(_table(data.get("render"), "render")),
         source=_source(_table(data.get("source"), "source")),
         message=_message(_table(data.get("message"), "message"), timezone),
+        telegram=_telegram(_table(data.get("telegram"), "telegram")),
     )
 
 
@@ -166,6 +188,14 @@ def _message(table: Mapping[str, Any], timezone: ZoneInfo) -> MessageConfig:
     return MessageConfig(template=template)
 
 
+def _telegram(table: Mapping[str, Any]) -> TelegramConfig:
+    _reject_unknown(table, {"send_pdf"}, "telegram")
+    send_pdf = table.get("send_pdf", TelegramConfig().send_pdf)
+    if not isinstance(send_pdf, bool):
+        raise ConfigError(f"telegram.send_pdf: must be true or false, got {send_pdf!r}")
+    return TelegramConfig(send_pdf=send_pdf)
+
+
 def _int_in_range(raw: object, where: str, low: int, high: int) -> int:
     if isinstance(raw, bool) or not isinstance(raw, int):
         raise ConfigError(f"{where}: must be an integer, got {raw!r}")
@@ -213,6 +243,35 @@ def rclone_location(environ: Mapping[str, str]) -> RcloneLocation:
     return RcloneLocation(remote=remote, path=environ.get("KITA_RCLONE_PATH", "").strip())
 
 
+def telegram_settings(environ: Mapping[str, str]) -> TelegramSettings:
+    """The bot token and chat ID from `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (both required).
+
+    Error messages never contain the token, not even a malformed one.
+    """
+    token = environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = environ.get("TELEGRAM_CHAT_ID", "").strip()
+    missing = [
+        name
+        for name, value in (("TELEGRAM_BOT_TOKEN", token), ("TELEGRAM_CHAT_ID", chat_id))
+        if not value
+    ]
+    if missing:
+        raise ConfigError(
+            f"{' and '.join(missing)} not set (needed to send; --dry-run works without them)"
+        )
+    if not _TOKEN.fullmatch(token):
+        raise ConfigError(
+            "TELEGRAM_BOT_TOKEN does not look like a bot token (digits, ':', then letters, "
+            "digits, '-' or '_', as @BotFather shows it)"
+        )
+    if not _CHAT_ID.fullmatch(chat_id):
+        raise ConfigError(
+            f"TELEGRAM_CHAT_ID must be a numeric chat ID (e.g. 123456789) or @channelname, "
+            f"got {chat_id!r}"
+        )
+    return TelegramSettings(token=token, chat_id=chat_id)
+
+
 def work_dir(environ: Mapping[str, str]) -> Path:
     """Where fetched files go: `KITA_WORK_DIR`, else `kita-service/work` in the temp dir."""
     raw = environ.get("KITA_WORK_DIR", "").strip()
@@ -226,10 +285,13 @@ __all__ = [
     "RcloneLocation",
     "RenderConfig",
     "SourceConfig",
+    "TelegramConfig",
+    "TelegramSettings",
     "config_path",
     "load_config",
     "log_level",
     "parse_config",
     "rclone_location",
+    "telegram_settings",
     "work_dir",
 ]

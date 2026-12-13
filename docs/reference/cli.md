@@ -22,19 +22,19 @@ Without a command, `kita-service` prints its usage and exits with 2.
 kita-service once [--dry-run] [--pdf PATH] [--out DIR]
 ```
 
-Run the pipeline once.
+Run the pipeline once: fetch, render and send one Telegram post per file.
 
 | Option | Effect |
 |---|---|
-| `--dry-run` | Fetch and render, write the pages and the message to `--out`; send nothing and record nothing. Required in this version. |
-| `--pdf PATH` | Render this local PDF instead of fetching from the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
-| `--out DIR` | Folder for the rendered pages and the message. Default `out/`. Created if missing. |
+| `--dry-run` | Fetch and render, write the pages, the message and the plan of the post to `--out`; send nothing and record nothing. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
+| `--pdf PATH` | Use this local PDF instead of fetching from the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
+| `--out DIR` | Folder for the rendered pages and the message. Default `out/` with `--dry-run`, otherwise `KITA_WORK_DIR/pages/`. Created if missing. |
 
 Without `--pdf`, the command lists the remote folder
 ([`KITA_RCLONE_REMOTE`, `KITA_RCLONE_PATH`](configuration.md#environment-variables)), selects
 the candidates as described in [File selection](configuration.md#file-selection), and prints
-`Dry run: N file(s) on the remote`. For each candidate, oldest first, it copies the file into
-`KITA_WORK_DIR` and prints
+`N file(s) on the remote` (`Dry run: N file(s) on the remote` with `--dry-run`). For each
+candidate, oldest first, it copies the file into `KITA_WORK_DIR` and prints
 
 ```text
 Fetched PATH (SIZE bytes, modified YYYY-MM-DD HH:MM TZ)
@@ -52,9 +52,9 @@ The pages are written as `page-N.jpg` in page order, and the command prints thei
 pads the number to the width of the page count (`page-01.jpg` … `page-12.jpg` for 12 pages).
 Rendering is set by [`render.dpi` and `render.jpeg_quality`](configuration.md#config-file).
 
-After the pages, the [message](configuration.md#message) is rendered for that file (its name
-without the extension, its page count, the current time, an empty note), written to
-`message.txt` in the same folder and printed, indented by two spaces:
+After the pages, with or without `--dry-run`, the [message](configuration.md#message) is rendered
+for that file (its name without the extension, its page count, the current time, an empty note),
+written to `message.txt` in the same folder and printed, indented by two spaces:
 
 ```text
 Message (out/message.txt):
@@ -65,9 +65,46 @@ A `message.txt` from an earlier run is removed first. A message longer than 1024
 template that fails on these values, fails the run with an error naming `message.template`
 (exit code 1), and no `message.txt` is written.
 
-Without `--dry-run` the command exits with code 2 and "sending is not implemented yet". Sending
-arrives with [#5](https://github.com/Emrys-Merlin/kita-service/issues/5); skipping files that
-were already posted with [#6](https://github.com/Emrys-Merlin/kita-service/issues/6).
+#### Sending
+
+Without `--dry-run`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are
+[required](configuration.md#environment-variables); missing, the command exits with 2 before it
+fetches or renders anything. After rendering every file, it checks all posts against
+[Telegram's limits](configuration.md#telegram-calls) — one failure sends nothing at all — and then
+sends one post per file, oldest first: the pages as album(s), then the PDF. For each file it
+prints
+
+```text
+Sent NAME: N message(s)
+```
+
+The message is the caption of the very first item of the post (the first photo); an empty
+message means no caption.
+
+!!! warning "Sends again on every call"
+    `once` does not remember what it sent yet. Each call without `--dry-run` sends a post for
+    **every** candidate on the remote (or for `--pdf`), even if the same file was posted before.
+    Skipping files that were already posted arrives with
+    [#6](https://github.com/Emrys-Merlin/kita-service/issues/6).
+
+#### The plan (`--dry-run`)
+
+With `--dry-run`, next to the pages of each file the command writes `plan.txt`, the messages the
+post would be, one line each, then the caption, and prints it under
+`Dry run: plan (DIR/plan.txt):`, indented like the message. A `plan.txt` from an earlier run is
+removed first. For an 11-page PDF:
+
+```text
+album 1: pages 1-6, with caption
+album 2: pages 7-11
+document: KW50.pdf
+caption:
+  KW 50/2026
+```
+
+The message that carries the caption ends with `, with caption`; the caption follows at the end,
+indented, or `caption: none` if the message is empty. A one-page PDF is `photo: page 1`; the
+`document` line is left out if [`telegram.send_pdf`](configuration.md#config-file) is off.
 
 ### `check-config`
 
@@ -83,6 +120,7 @@ Config file: config.toml
 Timezone: Europe/Berlin
 Render: 150 dpi, JPEG quality 90
 Source: files matching '*.pdf' in pcloud:Kita/Plan, modified since 2026-11-28 18:00 CET (14 day(s))
+Telegram: page images, then the PDF; bot and chat set
 Message (example values):
   KW 50/2026 Sommerfest
 Log level: INFO
@@ -91,7 +129,10 @@ Config OK: config.toml
 
 The `Source` line shows the [file selection](configuration.md#file-selection) resolved for the
 current time: `any age` instead of the date if `source.max_age_days` is 0, and
-`(KITA_RCLONE_REMOTE not set)` instead of the location if that variable is missing.
+`(KITA_RCLONE_REMOTE not set)` instead of the location if that variable is missing. The
+`Telegram` line says whether the PDF follows the pages ([`telegram.send_pdf`](configuration.md#config-file))
+and whether `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set and valid, or what is wrong with
+them; it never shows the token.
 
 The `Message` lines show [`message.template`](configuration.md#message) rendered for the current
 time, with the [example values](templates.md#variables) for the file name, the page count and
@@ -108,8 +149,8 @@ pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issu
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, no file on the remote matches the [file selection](configuration.md#file-selection), or the message is too long or fails to render for a file. |
-| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), a `--pdf` file that does not exist, or a command that is not implemented yet. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, no file on the remote matches the [file selection](configuration.md#file-selection), the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. |
+| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), or a `--pdf` file that does not exist. |
 
 ## Bot commands
 

@@ -1,10 +1,11 @@
-"""The `kita-service` command: `once` (dry run for now) and `check-config`."""
+"""The `kita-service` command: `once` and `check-config`."""
 
 import argparse
 import logging
 import os
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,9 +18,11 @@ from kita_service.config import (
     load_config,
     log_level,
     rclone_location,
+    telegram_settings,
     work_dir,
 )
 from kita_service.message import MESSAGE_FILE, render_message
+from kita_service.post import PostError, Step, check_post, describe_plan, plan_post, send_post
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError, clear_pages
 from kita_service.source import (
     RcloneSource,
@@ -32,6 +35,7 @@ from kita_service.source import (
     select_candidates,
     sha256_file,
 )
+from kita_service.telegram import BotApiClient, TelegramClient, TelegramError
 from kita_service.templates import (
     EXAMPLE_FILE_NAME,
     EXAMPLE_NOTE,
@@ -40,6 +44,8 @@ from kita_service.templates import (
 )
 
 DEFAULT_OUT = "out"
+PAGES_DIR = "pages"
+PLAN_FILE = "plan.txt"
 
 
 def main(
@@ -48,10 +54,12 @@ def main(
     renderer: PageRenderer | None = None,
     source: Source | None = None,
     clock: Clock | None = None,
+    telegram: TelegramClient | None = None,
 ) -> int:
     """Entry point; returns the exit code.
 
-    Defaults: `sys.argv`, the process env, `pdftoppm`, rclone (from the env) and the system clock.
+    Defaults: `sys.argv`, the process env, `pdftoppm`, rclone (from the env), the system clock
+    and the Bot API (token from the env).
     Exit codes: 0 ok, 1 runtime failure, 2 config or usage error.
     """
     environ = os.environ if environ is None else environ
@@ -63,14 +71,23 @@ def main(
         match args.command:
             case "once":
                 config = load_config(path)
-                return _once(args, config, environ, renderer or PdftoppmRenderer(), source, clock)
+                renderer = renderer or PdftoppmRenderer()
+                return _once(args, config, environ, renderer, source, clock, telegram)
             case "check-config":
                 config = load_config(path)
                 return _check_config(path, config, environ, clock)
     except ConfigError as e:
         print(f"kita-service: configuration error: {e}", file=sys.stderr)
         return 2
-    except (RenderError, SourceError, SourceMissing, TemplateRenderError, OSError) as e:
+    except (
+        RenderError,
+        SourceError,
+        SourceMissing,
+        TemplateRenderError,
+        PostError,
+        TelegramError,
+        OSError,
+    ) as e:
         print(f"kita-service: {e}", file=sys.stderr)
         return 1
     return 0
@@ -82,17 +99,19 @@ def _parser() -> argparse.ArgumentParser:
         description="Weekly group post helper: turns the new PDFs in a pCloud folder into "
         "Telegram posts (page images and the PDF), ready to forward by hand.",
         epilog="Configured by env vars: KITA_CONFIG, KITA_LOG_LEVEL, KITA_RCLONE_REMOTE, "
-        "KITA_RCLONE_PATH, KITA_WORK_DIR.",
+        "KITA_RCLONE_PATH, KITA_WORK_DIR, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.",
     )
     parser.add_argument("--version", action="version", version=kita_service.__version__)
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    once = sub.add_parser("once", help="run one cycle (dry run only so far)")
+    once = sub.add_parser("once", help="run one cycle: fetch, render and send")
     once.add_argument("--dry-run", action="store_true", help="send and record nothing")
     once.add_argument(
         "--pdf", type=Path, help="local PDF to render instead of fetching from the remote"
     )
     once.add_argument(
-        "--out", type=Path, default=Path(DEFAULT_OUT), help="output folder (default: out)"
+        "--out",
+        type=Path,
+        help="output folder (default: out with --dry-run, else KITA_WORK_DIR/pages)",
     )
     sub.add_parser("check-config", help="validate the config file and print the settings")
     return parser
@@ -107,6 +126,15 @@ def _setup_logging(environ: Mapping[str, str]) -> None:
     )
 
 
+@dataclass(frozen=True)
+class _Post:
+    """One rendered PDF and the messages it becomes."""
+
+    pdf: Path
+    out: Path
+    steps: list[Step]
+
+
 def _once(
     args: argparse.Namespace,
     config: Config,
@@ -114,47 +142,79 @@ def _once(
     renderer: PageRenderer,
     source: Source | None,
     clock: Clock,
+    telegram: TelegramClient | None,
 ) -> int:
-    if not args.dry_run:
-        print("kita-service: sending is not implemented yet; use --dry-run", file=sys.stderr)
-        return 2
-    out: Path = args.out
+    dry_run: bool = args.dry_run
+    # Fail on missing Telegram settings before fetching or rendering anything.
+    settings = None if dry_run else telegram_settings(environ)
+    out: Path = args.out or (Path(DEFAULT_OUT) if dry_run else work_dir(environ) / PAGES_DIR)
+    prefix = "Dry run: " if dry_run else ""
+    posts: list[_Post] = []
     if args.pdf is not None:
         pdf: Path = args.pdf
         if not pdf.is_file():
             print(f"kita-service: PDF not found: {pdf}", file=sys.stderr)
             return 2
-        _render(pdf, out, config, renderer, clock)
+        posts.append(_prepare(pdf, out, config, renderer, clock, prefix))
+    else:
+        if source is None:
+            location = rclone_location(environ)
+            source = RcloneSource(location.remote, location.path)
+        candidates = select_candidates(
+            source.list(), clock.now(), config.source.pattern, config.source.max_age_days
+        )
+        print(f"{prefix}{len(candidates)} file(s) on the remote")
+        work = work_dir(environ)
+        used: set[str] = set()
+        for remote_file in candidates:
+            local = source.copy(remote_file, work)
+            print(f"Fetched {_describe(remote_file, config)}")
+            print(f"  sha256 {sha256_file(local)}")
+            folder = out / _unique(Path(local_name(remote_file)).stem, used)
+            posts.append(_prepare(local, folder, config, renderer, clock, prefix))
+    if dry_run:
+        for post in posts:
+            _write_plan(post)
         return 0
-    if source is None:
-        location = rclone_location(environ)
-        source = RcloneSource(location.remote, location.path)
-    candidates = select_candidates(
-        source.list(), clock.now(), config.source.pattern, config.source.max_age_days
-    )
-    print(f"Dry run: {len(candidates)} file(s) on the remote")
-    work = work_dir(environ)
-    used: set[str] = set()
-    for remote_file in candidates:
-        local = source.copy(remote_file, work)
-        print(f"Fetched {_describe(remote_file, config)}")
-        print(f"  sha256 {sha256_file(local)}")
-        folder = out / _unique(Path(local_name(remote_file)).stem, used)
-        _render(local, folder, config, renderer, clock)
+    assert settings is not None
+    # Check every post before sending any, so a too-large page sends nothing at all.
+    for post in posts:
+        check_post(post.steps)
+    client = telegram or BotApiClient(settings.token)
+    try:
+        for post in posts:
+            ids = send_post(client, settings.chat_id, post.steps)
+            print(f"Sent {post.pdf.name}: {len(ids)} message(s)")
+    finally:
+        if isinstance(client, BotApiClient):
+            client.close()
     return 0
 
 
-def _render(pdf: Path, out: Path, config: Config, renderer: PageRenderer, clock: Clock) -> None:
+def _prepare(
+    pdf: Path, out: Path, config: Config, renderer: PageRenderer, clock: Clock, prefix: str
+) -> _Post:
+    """Render `pdf` into `out`, render its message and plan its post."""
     out.mkdir(parents=True, exist_ok=True)
     clear_pages(out)
     (out / MESSAGE_FILE).unlink(missing_ok=True)
+    (out / PLAN_FILE).unlink(missing_ok=True)
     pages = renderer.render(pdf, out, config.render.dpi, config.render.jpeg_quality)
-    print(f"Dry run: {len(pages)} page(s) from {pdf} written to {out}/")
+    print(f"{prefix}{len(pages)} page(s) from {pdf} written to {out}/")
     for page in pages:
         print(f"  {page}")
     message = render_message(config, clock.now(), file_name=pdf.stem, pages=len(pages))
     (out / MESSAGE_FILE).write_text(message + "\n", encoding="utf-8")
     _print_text(f"Message ({out / MESSAGE_FILE})", message)
+    steps = plan_post(pages, pdf, message, config.telegram.send_pdf)
+    return _Post(pdf, out, steps)
+
+
+def _write_plan(post: _Post) -> None:
+    plan = describe_plan(post.steps)
+    path = post.out / PLAN_FILE
+    path.write_text(plan, encoding="utf-8")
+    _print_text(f"Dry run: plan ({path})", plan)
 
 
 def _print_text(label: str, text: str) -> None:
@@ -185,6 +245,7 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
     print(f"Render: {config.render.dpi} dpi, JPEG quality {config.render.jpeg_quality}")
     print(f"Source: {_source_line(config, environ, clock)}")
     _print_text("Message (example values)", _message_preview(config, clock))
+    print(f"Telegram: {_telegram_line(config, environ)}")
     print(f"Log level: {log_level(environ)}")
     print(f"Config OK: {path}")
     return 0
@@ -213,3 +274,14 @@ def _source_line(config: Config, environ: Mapping[str, str], clock: Clock) -> st
         return f"{line}, any age"
     since = (clock.now() - timedelta(days=days)).astimezone(config.timezone)
     return f"{line}, modified since {since:%Y-%m-%d %H:%M %Z} ({days} day(s))"
+
+
+def _telegram_line(config: Config, environ: Mapping[str, str]) -> str:
+    """What a post contains and whether the bot settings are complete; never the token."""
+    contents = "page images, then the PDF" if config.telegram.send_pdf else "page images only"
+    try:
+        telegram_settings(environ)
+        state = "bot and chat set"
+    except ConfigError as e:
+        state = str(e)
+    return f"{contents}; {state}"
