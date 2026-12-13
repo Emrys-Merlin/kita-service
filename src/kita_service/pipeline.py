@@ -12,6 +12,9 @@ The check comes in two parts that can be called separately:
 each file as seen. `once`, the schedule and the bot's commands all go through these functions.
 Without a Telegram client (`Pipeline.client is None`) every step runs but nothing is sent or
 recorded: the dry run.
+
+A failure leaves these functions as `StepFailed`, naming the step (`fetch`, `render`, `stamp`,
+`message`, `send`) with the original exception as its `cause`; `kita_service.notify` reports it.
 """
 
 import logging
@@ -22,6 +25,7 @@ from pathlib import Path
 
 from kita_service.clock import Clock, IsoWeek
 from kita_service.config import Config
+from kita_service.errors import FailedStep, failing_step
 from kita_service.message import MESSAGE_FILE, render_message
 from kita_service.post import Step, check_post, describe_plan, plan_post, send_step, step_keys
 from kita_service.render import PageRenderer, clear_pages
@@ -118,12 +122,13 @@ class CheckResult:
     seen: list[RemoteFile]
 
 
+@failing_step(FailedStep.FETCH)
 def find_new_files(p: Pipeline, source: Source, work: Path, *, force: bool = False) -> Found:
     """Part 1 of the check: the candidates that are new, fetched into `work` and hashed.
 
     No candidate at all is not an error. A candidate seen before is dropped without fetching; a
     fetched one whose SHA-256 has a completed post is recorded as seen (`skipped`). With `force`
-    every candidate is fetched and returned as new.
+    every candidate is fetched and returned as new. A failure is `StepFailed` (`fetch`).
     """
     config = p.config
     now = p.clock.now()
@@ -156,6 +161,7 @@ def find_new_files(p: Pipeline, source: Source, work: Path, *, force: bool = Fal
     return found
 
 
+@failing_step(FailedStep.SEND)
 def post_file(
     p: Pipeline,
     file: FoundFile,
@@ -171,6 +177,7 @@ def post_file(
     completed one → it is resumed: only the steps not recorded yet are sent, so the caption is
     never sent twice. Otherwise a new post is started (`forced` if `force`). Every step is
     recorded right after Telegram confirmed it. Does not record the seen file; `check` does.
+    A failure is `StepFailed`: `render`, `message` or `stamp` from `prepare`, else `send`.
     """
     store = p.store
     completed = store.completed_post(file.sha256)
@@ -234,37 +241,44 @@ def check(
         if not p.dry_run and file.remote is not None:
             outcome = SeenOutcome.POSTED if result.sent else SeenOutcome.SKIPPED
             post_id = result.post.id if result.post else None
-            p.store.record_seen(file.remote, file.sha256, outcome, p.clock.now(), post_id)
+            with failing_step(FailedStep.SEND):
+                p.store.record_seen(file.remote, file.sha256, outcome, p.clock.now(), post_id)
         (posted if result.sent else skipped).append(result)
     return CheckResult(posted, skipped, found.seen)
 
 
 def prepare(p: Pipeline, pdf: Path, out: Path, *, note: str = "") -> list[Step]:
-    """Render `pdf` into `out`, write its message, stamp the pages; the planned post."""
+    """Render `pdf` into `out`, write its message, stamp the pages; the planned post.
+
+    A failure is `StepFailed` with the step: `render`, `message` or `stamp`.
+    """
     config = p.config
-    out.mkdir(parents=True, exist_ok=True)
-    clear_pages(out)
-    (out / MESSAGE_FILE).unlink(missing_ok=True)
-    (out / PLAN_FILE).unlink(missing_ok=True)
-    pages = p.renderer.render(pdf, out, config.render.dpi, config.render.jpeg_quality)
+    with failing_step(FailedStep.RENDER):
+        out.mkdir(parents=True, exist_ok=True)
+        clear_pages(out)
+        (out / MESSAGE_FILE).unlink(missing_ok=True)
+        (out / PLAN_FILE).unlink(missing_ok=True)
+        pages = p.renderer.render(pdf, out, config.render.dpi, config.render.jpeg_quality)
     p.echo(f"{p.prefix}{len(pages)} page(s) from {pdf} written to {out}/")
     for page in pages:
         p.echo(f"  {page}")
     now = p.clock.now()
-    message = render_message(config, now, file_name=pdf.stem, pages=len(pages), note=note)
-    (out / MESSAGE_FILE).write_text(message + "\n", encoding="utf-8")
+    with failing_step(FailedStep.MESSAGE):
+        message = render_message(config, now, file_name=pdf.stem, pages=len(pages), note=note)
+        (out / MESSAGE_FILE).write_text(message + "\n", encoding="utf-8")
     echo_text(p.echo, f"Message ({out / MESSAGE_FILE})", message)
     if config.stamp.enabled:
         values = template_values(
             now, config.timezone, file_name=pdf.stem, pages=len(pages), note=note
         )
-        stamped = stamp_pages(
-            pages,
-            lambda page: config.stamp.text.render(values | {"page": page, "caption": message}),
-            config.stamp.pages,
-            config.stamp.style,
-            config.render.jpeg_quality,
-        )
+        with failing_step(FailedStep.STAMP):
+            stamped = stamp_pages(
+                pages,
+                lambda page: config.stamp.text.render(values | {"page": page, "caption": message}),
+                config.stamp.pages,
+                config.stamp.style,
+                config.render.jpeg_quality,
+            )
         p.echo(f"{p.prefix}stamped {len(stamped)} page(s)")
     return plan_post(pages, pdf, message, config.telegram.send_pdf)
 

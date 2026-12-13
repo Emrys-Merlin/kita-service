@@ -7,7 +7,8 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class SentCall:
-    """One recorded call: the method name, its chat, files, caption or text, and the ids."""
+    """One recorded call: the method name, its chat, files, caption or text, the ids, and the
+    message it answers (`reply_to`)."""
 
     method: str
     chat_id: str
@@ -15,6 +16,7 @@ class SentCall:
     caption: str | None = None
     text: str | None = None
     message_ids: tuple[int, ...] = ()
+    reply_to: int | None = None
 
 
 class FakeTelegramClient:
@@ -42,8 +44,8 @@ class FakeTelegramClient:
         (message_id,) = self._record("sendDocument", chat_id, (document,), caption=caption)
         return message_id
 
-    def send_message(self, chat_id: str, text: str) -> int:
-        (message_id,) = self._record("sendMessage", chat_id, (), text=text)
+    def send_message(self, chat_id: str, text: str, reply_to: int | None = None) -> int:
+        (message_id,) = self._record("sendMessage", chat_id, (), text=text, reply_to=reply_to)
         return message_id
 
     def _record(
@@ -53,6 +55,7 @@ class FakeTelegramClient:
         files: tuple[Path, ...],
         caption: str | None = None,
         text: str | None = None,
+        reply_to: int | None = None,
     ) -> tuple[int, ...]:
         if self.fail_on == method and self.error is not None:
             self.fail_on = None
@@ -60,5 +63,5 @@ class FakeTelegramClient:
         count = max(len(files), 1)
         ids = tuple(range(self._next_id, self._next_id + count))
         self._next_id += count
-        self.calls.append(SentCall(method, chat_id, files, caption, text, ids))
+        self.calls.append(SentCall(method, chat_id, files, caption, text, ids, reply_to))
         return ids

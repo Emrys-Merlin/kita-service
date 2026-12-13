@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from kita_service.errors import FailedStep
 from kita_service.post import Kind
 from kita_service.store import SCHEMA_VERSION, PostSource, SeenOutcome, Store
 
@@ -52,7 +53,8 @@ def test_schema_version() -> None:
 
 
 @pytest.mark.parametrize(
-    "value", [*PostSource, *SeenOutcome, Kind.PHOTO, f"{Kind.ALBUM}:1", Kind.DOCUMENT]
+    "value",
+    [*PostSource, *SeenOutcome, *FailedStep, Kind.PHOTO, f"{Kind.ALBUM}:1", Kind.DOCUMENT],
 )
 def test_stored_value_is_listed(value: str) -> None:
     assert f"`{value}`" in PAGE

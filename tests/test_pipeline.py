@@ -12,6 +12,7 @@ from fakes import FakeRenderer, FakeSource
 from kita_service.cli import main
 from kita_service.clock import FixedClock, IsoWeek
 from kita_service.config import parse_config
+from kita_service.errors import FailedStep, StepFailed
 from kita_service.pipeline import FoundFile, Pipeline, check, find_new_files, post_file
 from kita_service.store import PostSource, SeenOutcome, Store
 from kita_service.telegram import FakeTelegramClient, TelegramError
@@ -58,8 +59,12 @@ def sha(data: bytes) -> str:
 
 
 def sent_files(telegram: FakeTelegramClient) -> list[str]:
-    """The last file of each call: the last page of an album, or the PDF."""
-    return [call.files[-1].name for call in telegram.calls]
+    """The last file of each call that sent files: the last page of an album, or the PDF."""
+    return [call.files[-1].name for call in telegram.calls if call.files]
+
+
+def error_messages(telegram: FakeTelegramClient) -> list[str]:
+    return [call.text or "" for call in telegram.calls if call.method == "sendMessage"]
 
 
 class FailNth(FakeTelegramClient):
@@ -127,9 +132,12 @@ def test_two_files_failure_on_second(workdir: Path) -> None:
     telegram = FailNth(3)  # a: album, document; b: album fails
     assert once(workdir, source, telegram) == 1
     assert sent_files(telegram) == ["page-2.jpg", "a.pdf"]
+    assert error_messages(telegram) == [
+        "⚠️ kita-service: send failed — telegram sendMediaGroup failed 502: Bad Gateway"
+    ]
     assert once(workdir, source, telegram) == 0
     assert sent_files(telegram) == ["page-2.jpg", "a.pdf", "page-2.jpg", "b.pdf"]
-    assert telegram.calls[2].caption == "KW 51/2026"
+    assert telegram.calls[3].caption == "KW 51/2026"
     with store(workdir) as s:
         posts = s.posts()
         assert [(p.file_name, p.completed) for p in posts] == [("a.pdf", True), ("b.pdf", True)]
@@ -141,14 +149,17 @@ def test_resume_after_failed_album(workdir: Path) -> None:
     source.add("a.pdf", NOW - timedelta(days=1), b"%PDF a")
     telegram = FailNth(2)  # 12 pages: album 1 (6), album 2 (6) fails
     assert once(workdir, source, telegram, pages=12) == 1
-    assert [(c.method, c.caption) for c in telegram.calls] == [("sendMediaGroup", "KW 51/2026")]
+    assert [(c.method, c.caption) for c in telegram.calls] == [
+        ("sendMediaGroup", "KW 51/2026"),
+        ("sendMessage", None),
+    ]
     with store(workdir) as s:
         post = s.incomplete_post(sha(b"%PDF a"))
         assert post is not None
         assert list(s.sent_steps(post.id)) == ["album:1"]
         assert s.seen_file(next(iter(source.files))) is None
     assert once(workdir, source, telegram, pages=12) == 0
-    assert [(c.method, c.files[0].name, c.caption) for c in telegram.calls[1:]] == [
+    assert [(c.method, c.files[0].name, c.caption) for c in telegram.calls[2:]] == [
         ("sendMediaGroup", "page-7.jpg", None),
         ("sendDocument", "a.pdf", None),
     ]
@@ -415,8 +426,10 @@ def test_post_file_resumes_alone(workdir: Path) -> None:
     with Store(":memory:") as s:
         failing = FailNth(2)
         p = pipeline(workdir, s, failing)
-        with pytest.raises(TelegramError):
+        with pytest.raises(StepFailed) as failed:
             post_file(p, file, workdir / "out", note="Fest")
+        assert failed.value.step is FailedStep.SEND
+        assert isinstance(failed.value.cause, TelegramError)
         assert [c.caption for c in failing.calls] == ["KW 51/2026 Fest"]
         telegram = FakeTelegramClient(first_id=100)
         p = pipeline(workdir, s, telegram)

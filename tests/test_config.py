@@ -306,3 +306,40 @@ def test_stamp_only_variables_not_in_message(variable: str) -> None:
         ConfigError, match=rf"message\.template: unknown template variable.*{variable}"
     ):
         parse_config({"message": {"template": f"{{{{ {variable} }}}}"}})
+
+
+def test_errors_and_notices_defaults() -> None:
+    config = parse_config({})
+    assert config.errors.template.source == "⚠️ kita-service: {{ step }} failed — {{ error }}"
+    assert config.notices.nothing_new.source == "Diese Woche keine neue PDF gefunden."
+
+
+def test_errors_and_notices_values() -> None:
+    config = parse_config(
+        {
+            "errors": {"template": "Fehler bei {{ step }} ({{ date }}): {{ error }}"},
+            "notices": {"nothing_new": "KW {{ iso_week }}/{{ iso_year }}: nichts Neues"},
+        }
+    )
+    assert config.errors.template.where == "errors.template"
+    assert config.notices.nothing_new.where == "notices.nothing_new"
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        ({"notices": {"nothing_new": "{{ file_name }}"}}, r"notices\.nothing_new: unknown"),
+        ({"notices": {"nothing_new": "{{ step }}"}}, r"notices\.nothing_new: unknown"),
+        ({"notices": {"nothing_new": "{% if %}"}}, r"notices\.nothing_new: template syntax"),
+        ({"notices": {"nothing_new": 1}}, r"notices\.nothing_new: must be a string"),
+        ({"notices": {"nothing": "x"}}, r"notices\.nothing"),
+        ({"errors": {"template": "{{ pages }}"}}, r"errors\.template: unknown"),
+        ({"errors": {"template": "{{ caption }}"}}, r"errors\.template: unknown"),
+        ({"errors": {"template": "x" * 4097}}, r"errors\.template: the text is 4097"),
+        ({"errors": {"text": "x"}}, r"errors\.text"),
+        ({"errors": "x"}, r"errors: must be a table"),
+    ],
+)
+def test_errors_and_notices_invalid(data: dict, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config(data)
