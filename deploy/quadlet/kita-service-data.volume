@@ -1,0 +1,6 @@
+# Named volume for kita-service's data: the state database (kita-service.db), the work folder
+# and rclone.conf with the pCloud token. Becomes kita-service-data-volume.service, which creates
+# the volume on first start; it is never deleted by stopping or removing the container.
+
+[Volume]
+VolumeName=kita-service-data
