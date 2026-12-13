@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 import kita_service
+from kita_service.bot import Bot
 from kita_service.clock import Clock, SystemClock
 from kita_service.config import (
     Config,
@@ -37,7 +38,7 @@ from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_fi
 from kita_service.post import PostError
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError
 from kita_service.schedule import next_slot
-from kita_service.service import Service
+from kita_service.service import Service, Task
 from kita_service.source import (
     RcloneSource,
     Source,
@@ -142,7 +143,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "run",
         help="run the service until SIGTERM or SIGINT: the weekly check on its schedule, "
-        "the health endpoint",
+        "the bot's commands (/ingest), the health endpoint",
     )
     once = sub.add_parser("once", help="run the folder check once: post every new file (or --pdf)")
     once.add_argument("--dry-run", action="store_true", help="send and record nothing")
@@ -314,6 +315,10 @@ def _run(
     work = work_dir(environ)
     store = Store(db_path(environ))
     client = telegram or BotApiClient(settings.token)
+    # The bot polls through a client of its own: the pipeline's is used from its worker thread.
+    bot_client: TelegramClient | None = None
+    if config.bot.enabled:
+        bot_client = telegram or BotApiClient(settings.token)
     try:
         echo = logger.info
         pipeline = Pipeline(config, store, renderer, clock, client, settings.chat_id, echo)
@@ -328,21 +333,27 @@ def _run(
             config.timezone.key,
             format_duration(schedule.catch_up),
         )
-        asyncio.run(_serve(service, port))
+        tasks: list[Task] = []
+        if bot_client is not None:
+            tasks.append(Bot(service, bot_client, settings.chat_id).run)
+        else:
+            logger.info("bot off (bot.enabled = false): no commands are read")
+        asyncio.run(_serve(service, port, tasks))
     finally:
         store.close()
-        if isinstance(client, BotApiClient):
-            client.close()
+        for each in (client, bot_client):
+            if isinstance(each, BotApiClient):
+                each.close()
     return 0
 
 
-async def _serve(service: Service, port: int) -> None:
+async def _serve(service: Service, port: int, tasks: Sequence[Task] = ()) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     try:
-        await service.run(stop, health_port=port)
+        await service.run(stop, tasks, health_port=port)
     finally:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)
@@ -393,6 +404,7 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
         f"in the base folder (a counter is added on a name clash)"
     )
     print(f"Schedule: {_schedule_line(config)}")
+    print(f"Bot: {_bot_line(config)}")
     nxt = next_slot(config.schedule, config.timezone, clock.now())
     print(f"Next scheduled check: {nxt:%Y-%m-%d %H:%M %Z}")
     for warning in (_max_age_warning(config), _ingest_pattern_warning(config, ingest_name)):
@@ -484,6 +496,15 @@ def _schedule_line(config: Config) -> str:
         f"({config.timezone.key}), catch-up {format_duration(schedule.catch_up)}, "
         f"retry every {format_duration(schedule.retry_interval)}, "
         f"tick {format_duration(schedule.tick)}"
+    )
+
+
+def _bot_line(config: Config) -> str:
+    bot = config.bot
+    if not bot.enabled:
+        return "off (run reads no commands)"
+    return (
+        f"on in run: /ingest, /help; long polling with timeout {format_duration(bot.poll_timeout)}"
     )
 
 

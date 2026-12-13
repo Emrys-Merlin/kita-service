@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from kita_service.config import (
+    BOT_TEXTS,
     Config,
     ConfigError,
     RcloneLocation,
@@ -416,3 +417,44 @@ def test_health_port() -> None:
     for bad in ("-1", "65536", "http"):
         with pytest.raises(ConfigError, match="KITA_HEALTH_PORT"):
             health_port({"KITA_HEALTH_PORT": bad})
+
+
+# --- [bot] ---------------------------------------------------------------------------------------
+
+
+def test_bot_defaults() -> None:
+    bot = parse_config({}).bot
+    assert bot.enabled
+    assert bot.poll_timeout == timedelta(seconds=50)
+    assert bot.received.render({}) == "PDF erhalten, wird hochgeladen …"
+    assert bot.help.render({}).startswith("Schick mir eine PDF")
+    for key in BOT_TEXTS:
+        assert bot.text(key).where == f"bot.{key}"
+
+
+def test_bot_values() -> None:
+    bot = parse_config(
+        {"bot": {"enabled": False, "poll_timeout": "2m", "help": "", "too_large": "{{ date }}"}}
+    ).bot
+    assert not bot.enabled
+    assert bot.poll_timeout == timedelta(minutes=2)
+    assert bot.help.render({}) == ""
+    assert bot.too_large.source == "{{ date }}"
+
+
+@pytest.mark.parametrize(
+    ("bot", "match"),
+    [
+        ({"enabled": "yes"}, r"bot\.enabled: must be true or false"),
+        ({"poll_timeout": "0s"}, r"bot\.poll_timeout: must be between 1s and 5m, got 0s"),
+        ({"poll_timeout": "6m"}, r"bot\.poll_timeout: must be between 1s and 5m"),
+        ({"poll_timeout": 50}, r"bot\.poll_timeout: must be a duration"),
+        ({"help": "{{ note }}"}, r"bot\.help: unknown template variable\(s\) note"),
+        ({"already_sent": "{% if %}"}, r"bot\.already_sent: template syntax error"),
+        ({"received": "x" * 5000}, r"bot\.received: the text is 5000 characters long"),
+        ({"hello": "x"}, r"bot: unknown key\(s\) bot\.hello"),
+    ],
+)
+def test_bot_errors(bot: dict, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"bot": bot})

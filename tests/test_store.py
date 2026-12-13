@@ -41,6 +41,7 @@ def test_migrates_empty_db(tmp_path: Path) -> None:
         "posts",
         "seen_files",
         "service_state",
+        "telegram_updates",
         "uploads",
         "weekly_checks",
     ]
@@ -70,7 +71,7 @@ def test_migrates_version_1(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == SCHEMA_VERSION == 5
+        assert store.schema_version == SCHEMA_VERSION == 6
         assert [post.file_name for post in store.posts()] == ["a.pdf"]
         assert store.error_notifications() == []
 
@@ -306,3 +307,14 @@ def test_uploads() -> None:
         assert last is not None
         assert (last.path, last.uploaded_at) == ("2026-KW51_Plan_2.pdf", later)
         assert store.last_upload("0" * 64) is None
+
+
+def test_telegram_updates() -> None:
+    with Store(":memory:") as store:
+        assert store.last_update_id() is None
+        store.record_update(7, "message", T0)
+        store.record_update(9, "message", T0)
+        store.record_update(7, "message", T0 + timedelta(hours=1))  # again: no change
+        assert store.last_update_id() == 9
+        rows = store._conn.execute("SELECT update_id, handled_at FROM telegram_updates").fetchall()
+        assert rows == [(7, T0.isoformat()), (9, T0.isoformat())]

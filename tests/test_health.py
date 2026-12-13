@@ -126,6 +126,82 @@ def test_completed_check_clears_the_warning() -> None:
     assert health.last_check.posted == 2
 
 
+# --- the bot's poller ---------------------------------------------------------------------------
+
+POLL = timedelta(seconds=50)
+
+
+def polling() -> HealthState:
+    """A running loop whose bot polled successfully at T0, and that keeps ticking."""
+    state = running()
+    state.tick_interval = timedelta(days=1)
+    state.poll_timeout = POLL
+    state.record_poll(T0, ok=True)
+    return state
+
+
+def test_poller_off_is_not_checked() -> None:
+    state = running()
+    state.tick_interval = timedelta(days=1)
+    health = check(state, at(3600))
+    assert health.up
+    assert health.body()["last_poll"] is None
+
+
+def test_poller_up_and_last_poll_in_the_body() -> None:
+    health = check(polling(), at(149))
+    assert health.up
+    assert health.body()["last_poll"] == T0.isoformat()
+
+
+def test_poller_down_after_three_poll_timeouts() -> None:
+    state = polling()
+    state.record_poll(at(60), ok=False)
+    assert check(state, at(150)).warnings == ["polling Telegram fails since 1 min ago; retrying"]
+    health = check(state, at(151))
+    assert not health.up
+    assert health.reasons == ["last successful Telegram poll 2 min ago"]
+    assert health.warnings == []
+    state.record_poll(at(200), ok=True)
+    health = check(state, at(201))
+    assert health.up
+    assert health.warnings == []
+
+
+def test_poller_never_polled() -> None:
+    state = running()
+    state.tick_interval = timedelta(days=1)
+    state.poll_timeout = POLL
+    assert check(state, at(150)).up
+    assert check(state, at(151)).reasons == [
+        "no successful Telegram poll since the start 2 min ago"
+    ]
+
+
+def test_poller_limit_is_at_least_a_minute() -> None:
+    state = polling()
+    state.poll_timeout = timedelta(seconds=1)
+    assert check(state, at(60)).up
+    assert not check(state, at(61)).up
+
+
+def test_poller_handling_an_ingest_is_alive() -> None:
+    state = polling()
+    state.start_handling(at(10))
+    assert check(state, at(10) + BUSY_LIMIT).up
+    assert not check(state, at(11) + BUSY_LIMIT).up
+    state.end_handling()
+    assert not check(state, at(500)).up
+
+
+def test_starting_resets_the_poller() -> None:
+    state = polling()
+    state.record_poll(at(1), ok=False)
+    state.start(at(2))
+    assert (state.last_poll, state.poll_failing_since, state.handling_since) == (None, None, None)
+    assert state.poll_timeout == POLL
+
+
 # --- HTTP ---------------------------------------------------------------------------------------
 
 

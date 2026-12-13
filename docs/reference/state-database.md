@@ -31,7 +31,7 @@ refer to `posts.id`.
 
 ## Schema version
 
-The schema version is `PRAGMA user_version`; the current one is **5**. Every command that opens
+The schema version is `PRAGMA user_version`; the current one is **6**. Every command that opens
 the database applies the migrations from the stored version up to its own, each in one
 transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
 appended, never changed.
@@ -47,6 +47,7 @@ older image after a rollback past a schema change.
 | 3 | `weekly_checks.missed_reported_at` |
 | 4 | `service_state` |
 | 5 | `uploads` |
+| 6 | `telegram_updates` |
 
 ## Tables
 
@@ -199,3 +200,21 @@ Ingesting a PDF whose post has not completed yet (the post failed after the uplo
 latest row for its SHA-256 instead of uploading it again. With `--force` the PDF is uploaded
 again and gets a new row. The folder check does not use this table: it recognises an uploaded
 file by its SHA-256 in [`posts`](#posts).
+
+### `telegram_updates`
+
+Every update from the operator's chat that the [bot](cli.md#bot-commands) got from Telegram and
+handled — a command, or a message it did not act on — recorded right after it was handled. After
+a restart the bot asks Telegram only for updates after the highest `update_id` here, so it never
+handles one twice. Updates from other chats are ignored and not recorded. Key: `update_id`.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `update_id` | `INTEGER` | no | Telegram's id of the update; ids grow. |
+| `kind` | `TEXT` | no | The kind of update, as Telegram names it: `message`. |
+| `handled_at` | `TEXT` | no | Moment the bot finished handling it. |
+
+An update is recorded after it was handled. If kita-service stops between the two, the update is
+handled again after the restart; for `/ingest` that is harmless, because a PDF that was already
+posted is recognised by its SHA-256 and answered with "already sent". No message texts or chat
+ids are stored.

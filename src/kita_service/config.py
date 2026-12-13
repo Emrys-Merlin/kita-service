@@ -7,7 +7,7 @@ Everything is validated at load time, so a bad config fails on startup instead o
 import re
 import tempfile
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import time, timedelta
 from pathlib import Path
@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from kita_service.errors import ConfigError
 from kita_service.stamp import Pages, Position, StampStyle, check_font, parse_color
 from kita_service.templates import (
+    BOT_VARIABLES,
     ERROR_VARIABLES,
     EXAMPLE_PAGE,
     INGEST_NAME_VARIABLES,
@@ -48,6 +49,37 @@ STAMP_MARGIN_RANGE = (0.0, 0.25)
 DEFAULT_ERROR_TEMPLATE = "⚠️ kita-service: {{ step }} failed — {{ error }}"
 DEFAULT_NOTHING_NEW = "Diese Woche keine neue PDF gefunden."
 DEFAULT_INGEST_NAME = "{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"
+DEFAULT_BOT_HELP = "\n".join(
+    [
+        "Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner "
+        "ab und schicke dir den Beitrag zum Weiterleiten zurück.",
+        "",
+        "/ingest Sommerfest – hängt den Text an die Nachricht an.",
+        "/ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.",
+        "Du kannst auch mit /ingest auf eine PDF im Chat antworten.",
+    ]
+)
+DEFAULT_BOT_RECEIVED = "PDF erhalten, wird hochgeladen …"
+DEFAULT_BOT_ALREADY_SENT = (
+    "Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."
+)
+DEFAULT_BOT_NOT_A_PDF = (
+    "Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, "
+    "oder antworte mit /ingest auf eine PDF im Chat."
+)
+DEFAULT_BOT_TOO_LARGE = (
+    "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: "
+    "Bitte lege sie auf anderem Weg in den Ordner."
+)
+BOT_TEXTS = {
+    "help": DEFAULT_BOT_HELP,
+    "received": DEFAULT_BOT_RECEIVED,
+    "already_sent": DEFAULT_BOT_ALREADY_SENT,
+    "not_a_pdf": DEFAULT_BOT_NOT_A_PDF,
+    "too_large": DEFAULT_BOT_TOO_LARGE,
+}
+"""The bot's answers: config key -> default text. Each is a template with `BOT_VARIABLES`."""
+POLL_TIMEOUT_RANGE = (timedelta(seconds=1), timedelta(minutes=5))
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 DEFAULT_HEALTH_PORT = 8081
 MAX_CATCH_UP = timedelta(days=7)
@@ -156,6 +188,38 @@ class ScheduleConfig:
         return WEEKDAYS[self.weekday - 1]
 
 
+def _bot_text(key: str) -> Callable[[], Template]:
+    return lambda: compile_template(BOT_TEXTS[key], BOT_VARIABLES, f"bot.{key}")
+
+
+@dataclass(frozen=True)
+class BotConfig:
+    """The Telegram bot that reads the operator's commands (`/ingest`, `/help`) in `run`.
+
+    Every answer is a template with the time variables; an empty one sends nothing.
+    """
+
+    enabled: bool = True
+    poll_timeout: timedelta = timedelta(seconds=50)
+    """How long one `getUpdates` request waits for a message (long polling)."""
+    help: Template = field(default_factory=_bot_text("help"))
+    """The answer to `/start` and `/help`."""
+    received: Template = field(default_factory=_bot_text("received"))
+    """The first answer to an `/ingest` with a PDF, before the upload."""
+    already_sent: Template = field(default_factory=_bot_text("already_sent"))
+    """The answer when the PDF was posted before; its time variables are that post's."""
+    not_a_pdf: Template = field(default_factory=_bot_text("not_a_pdf"))
+    """The answer to an `/ingest` without a PDF."""
+    too_large: Template = field(default_factory=_bot_text("too_large"))
+    """The answer to an `/ingest` with a PDF over the Bot API's 20 MB download limit."""
+
+    def text(self, key: str) -> Template:
+        """The template of the answer `key` (a key of `BOT_TEXTS`)."""
+        template = getattr(self, key)
+        assert isinstance(template, Template)
+        return template
+
+
 @dataclass(frozen=True)
 class Config:
     """The whole config file."""
@@ -170,6 +234,7 @@ class Config:
     notices: NoticesConfig = field(default_factory=NoticesConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     ingest: IngestConfig = field(default_factory=IngestConfig)
+    bot: BotConfig = field(default_factory=BotConfig)
 
 
 @dataclass(frozen=True)
@@ -230,6 +295,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
             "notices",
             "schedule",
             "ingest",
+            "bot",
         },
         "config",
     )
@@ -264,6 +330,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
         ),
         schedule=_schedule(_table(data.get("schedule"), "schedule")),
         ingest=_ingest(_table(data.get("ingest"), "ingest"), timezone),
+        bot=_bot(_table(data.get("bot"), "bot"), timezone),
     )
 
 
@@ -351,6 +418,43 @@ def _text_template(
     except TemplateRenderError as e:
         raise ConfigError(f"{e} (with example values)") from e
     return template
+
+
+def _bot(table: Mapping[str, Any], timezone: ZoneInfo) -> BotConfig:
+    _reject_unknown(table, {"enabled", "poll_timeout", *BOT_TEXTS}, "bot")
+    defaults = BotConfig()
+    enabled = table.get("enabled", defaults.enabled)
+    if not isinstance(enabled, bool):
+        raise ConfigError(f"bot.enabled: must be true or false, got {enabled!r}")
+    poll_timeout = parse_duration(
+        table.get("poll_timeout", format_duration(defaults.poll_timeout)), "bot.poll_timeout"
+    )
+    low, high = POLL_TIMEOUT_RANGE
+    if not low <= poll_timeout <= high:
+        raise ConfigError(
+            f"bot.poll_timeout: must be between {format_duration(low)} and "
+            f"{format_duration(high)}, got {format_duration(poll_timeout)}"
+        )
+    texts = {
+        key: _text_template(
+            {key: table[key]} if key in table else {},
+            key,
+            default,
+            BOT_VARIABLES,
+            "bot",
+            timezone,
+        )
+        for key, default in BOT_TEXTS.items()
+    }
+    return BotConfig(
+        enabled=enabled,
+        poll_timeout=poll_timeout,
+        help=texts["help"],
+        received=texts["received"],
+        already_sent=texts["already_sent"],
+        not_a_pdf=texts["not_a_pdf"],
+        too_large=texts["too_large"],
+    )
 
 
 def _stamp(table: Mapping[str, Any], timezone: ZoneInfo, message: MessageConfig) -> StampConfig:
@@ -602,6 +706,8 @@ def work_dir(environ: Mapping[str, str]) -> Path:
 
 
 __all__ = [
+    "BOT_TEXTS",
+    "BotConfig",
     "Config",
     "ConfigError",
     "ErrorsConfig",

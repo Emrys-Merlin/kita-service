@@ -7,7 +7,8 @@ template draws its allowed set from the one table `VARIABLES`: the message gets 
 (`STAMP_VARIABLES`); the error message gets the time variables, `step` and `error`
 (`ERROR_VARIABLES`); the "nothing new" notice only the time variables (`NOTICE_VARIABLES`); the
 name an ingested PDF is uploaded under the time variables, `original_name` and `ext`
-(`INGEST_NAME_VARIABLES`). The table is documented in `docs/reference/templates.md`.
+(`INGEST_NAME_VARIABLES`); the bot's answers only the time variables (`BOT_VARIABLES`). The
+table is documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
@@ -72,6 +73,7 @@ STAMP_VARIABLES: frozenset[str] = MESSAGE_VARIABLES | STAMP_ONLY
 ERROR_VARIABLES: frozenset[str] = TIME_VARIABLES | ERROR_ONLY
 NOTICE_VARIABLES: frozenset[str] = TIME_VARIABLES
 INGEST_NAME_VARIABLES: frozenset[str] = TIME_VARIABLES | INGEST_ONLY
+BOT_VARIABLES: frozenset[str] = TIME_VARIABLES
 
 
 class TemplateRenderError(Exception):
@@ -212,6 +214,7 @@ def _describe(e: Exception) -> str:
 
 
 __all__ = [
+    "BOT_VARIABLES",
     "CAPTION_LIMIT",
     "ERROR_ONLY",
     "ERROR_VARIABLES",

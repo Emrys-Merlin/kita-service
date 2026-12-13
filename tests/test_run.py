@@ -3,6 +3,7 @@
 import asyncio
 import os
 import signal
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,7 +14,7 @@ from fakes import FakeRenderer, FakeSource
 from kita_service.cli import main
 from kita_service.clock import FixedClock, IsoWeek
 from kita_service.store import Store
-from kita_service.telegram import FakeTelegramClient
+from kita_service.telegram import FakeTelegramClient, Update, parse_update
 
 BERLIN = ZoneInfo("Europe/Berlin")
 SLOT = datetime(2026, 12, 13, 18, 0, tzinfo=BERLIN)
@@ -77,6 +78,79 @@ def test_signal_ends_run_with_exit_0(
     assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
 
 
+class WaitingClock(FixedClock):
+    """On the first sleep, waits (at most 5 s) until `done()` holds, then sends SIGTERM."""
+
+    def __init__(self, moment: datetime, done: Callable[[], bool]) -> None:
+        super().__init__(moment)
+        self.done = done
+
+    async def sleep(self, delay: timedelta) -> None:
+        for _ in range(500):
+            if self.done():
+                break
+            await asyncio.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+        await super().sleep(delay)
+        await asyncio.sleep(0.01)
+
+
+def ingest_update(update_id: int, chat: int = 42) -> Update:
+    parsed = parse_update(
+        {
+            "update_id": update_id,
+            "message": {
+                "message_id": 7,
+                "chat": {"id": chat, "type": "private"},
+                "caption": "/ingest Sommerfest",
+                "caption_entities": [{"type": "bot_command", "offset": 0, "length": 7}],
+                "document": {
+                    "file_id": "f1",
+                    "file_name": "Plan.pdf",
+                    "mime_type": "application/pdf",
+                },
+            },
+        }
+    )
+    assert parsed is not None
+    return parsed
+
+
+def test_run_answers_ingest(workdir: Path) -> None:
+    telegram = FakeTelegramClient()
+    telegram.files["f1"] = b"%PDF-1.4 plan"
+    telegram.updates = [ingest_update(30, chat=666), ingest_update(31)]
+    # Wednesday: no weekly check is due, nothing but the ingest is sent.
+    clock = WaitingClock(
+        datetime(2026, 12, 16, 12, 0, tzinfo=BERLIN),
+        lambda: (
+            any(call.method == "sendDocument" for call in telegram.calls)
+            and len(telegram.polls) >= 2
+        ),
+    )
+    source = FakeSource()
+    assert main(["run"], env(workdir), FakeRenderer(1), source, clock, telegram) == 0
+    assert [call.method for call in telegram.calls] == ["sendMessage", "sendPhoto", "sendDocument"]
+    assert telegram.calls[1].caption == "KW 51/2026 Sommerfest"
+    assert [f.path for f in source.uploaded] == ["2026-KW51_Plan.pdf"]
+    assert telegram.commands is not None
+    assert telegram.polls[1][0] == 32
+    with Store(workdir / "state.db") as store:
+        assert store.last_update_id() == 31
+        assert len(store.posts()) == 1
+
+
+def test_run_without_the_bot(workdir: Path) -> None:
+    (workdir / "config.toml").write_text("[bot]\nenabled = false\n")
+    telegram = FakeTelegramClient()
+    telegram.updates = [ingest_update(1)]
+    clock = SignalClock(datetime(2026, 12, 16, 12, 0, tzinfo=BERLIN), signal.SIGTERM)
+    assert main(["run"], env(workdir), FakeRenderer(1), FakeSource(), clock, telegram) == 0
+    assert telegram.polls == []
+    assert telegram.commands is None
+    assert telegram.calls == []
+
+
 def test_run_needs_telegram(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     environ = env(workdir)
     del environ["TELEGRAM_BOT_TOKEN"]
@@ -104,6 +178,7 @@ def test_check_config_schedule(capsys: pytest.CaptureFixture[str]) -> None:
     ) in out
     assert "Next scheduled check: 2026-12-20 18:00 CET" in out
     assert "Health endpoint: port 8081, path /health" in out
+    assert "Bot: on in run: /ingest, /help; long polling with timeout 50s" in out
     assert "Warning" not in out
 
 
@@ -117,6 +192,12 @@ def test_check_config_custom_schedule(workdir: Path, capsys: pytest.CaptureFixtu
     assert "weekly check on monday at 07:00 (Europe/Berlin), catch-up 36h" in out
     assert "Next scheduled check: 2026-12-21 07:00 CET" in out
     assert "Health endpoint: off" in out
+
+
+def test_check_config_bot_off(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text("[bot]\nenabled = false\n")
+    assert main(["check-config"], {}) == 0
+    assert "Bot: off (run reads no commands)" in capsys.readouterr().out
 
 
 def test_check_config_warns_about_max_age(
