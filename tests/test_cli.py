@@ -1,4 +1,5 @@
 import hashlib
+import io
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -6,7 +7,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fakes import FakeRenderer, FakeSource, tiny_jpeg
+from PIL import Image
 
+from kita_service import cli
 from kita_service.cli import main
 from kita_service.clock import FixedClock
 from kita_service.render import RenderError
@@ -488,6 +491,125 @@ def test_bad_message_template_exit_2(
     workdir: Path, template: str, match: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (workdir / "config.toml").write_text(f"[message]\ntemplate = {template!r}\n")
+    for args in (["check-config"], ["once", "--dry-run", "--pdf", "in.pdf"]):
+        assert main(args, {}, FakeRenderer(1), None, CLOCK) == 2
+        assert match in capsys.readouterr().err
+
+
+def real_jpeg(color: str = "white") -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (400, 600), color).save(buffer, "JPEG", quality=90)
+    return buffer.getvalue()
+
+
+STAMP_ON = "[stamp]\nenabled = true\n"
+
+
+def darkest(gray: Image.Image) -> int:
+    low, _ = gray.getextrema()
+    assert isinstance(low, int)
+    return low
+
+
+def test_stamp_off_leaves_pages_unchanged(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    image = real_jpeg()
+    renderer = FakeRenderer(3, image=image)
+    assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, renderer, None, CLOCK) == 0
+    for n in (1, 2, 3):
+        assert (workdir / "out" / f"page-{n}.jpg").read_bytes() == image
+    assert "stamped" not in capsys.readouterr().out
+
+
+def test_dry_run_writes_stamped_pages(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text(STAMP_ON)
+    image = real_jpeg()
+    renderer = FakeRenderer(3, image=image)
+    assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, renderer, None, CLOCK) == 0
+    out = workdir / "out"
+    assert (out / "page-1.jpg").read_bytes() != image
+    assert (out / "page-2.jpg").read_bytes() == image
+    assert (out / "page-3.jpg").read_bytes() == image
+    with Image.open(out / "page-1.jpg") as page:
+        assert page.size == (400, 600)
+        # Top-right: the stamp (dark text); bottom-left: still the white page.
+        gray = page.convert("L")
+        assert darkest(gray.crop((200, 0, 400, 100))) < 100
+        assert darkest(gray.crop((0, 300, 200, 600))) > 240
+    assert "Dry run: stamped 1 page(s)" in capsys.readouterr().out
+
+
+def test_stamp_text_gets_caption_and_page(workdir: Path) -> None:
+    (workdir / "config.toml").write_text(
+        STAMP_ON + 'pages = "all"\ntext = "{{ caption }} {{ page }}/{{ pages }} {{ file_name }}"\n'
+    )
+    seen: list[str] = []
+    real = cli.stamp_pages
+
+    def spy(pages, text_for, which, style, quality):
+        seen.extend(text_for(n) for n in range(1, len(pages) + 1))
+        return real(pages, text_for, which, style, quality)
+
+    renderer = FakeRenderer(2, image=real_jpeg())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cli, "stamp_pages", spy)
+        assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, renderer, None, CLOCK) == 0
+    assert seen == ["KW 51/2026 1/2 in", "KW 51/2026 2/2 in"]
+
+
+def test_send_stamps_before_sending(workdir: Path) -> None:
+    (workdir / "config.toml").write_text(STAMP_ON)
+    image = real_jpeg()
+    telegram = FakeTelegramClient()
+    renderer = FakeRenderer(1, image=image)
+    assert main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, renderer, None, CLOCK, telegram) == 0
+    sent = telegram.calls[0]
+    assert sent.method == "sendPhoto"
+    assert sent.files[0].read_bytes() != image
+
+
+def test_stamp_unreadable_page_fails_run(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text(STAMP_ON)
+    telegram = FakeTelegramClient()
+    renderer = FakeRenderer(1, image=b"not a jpeg")
+    code = main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, renderer, None, CLOCK, telegram)
+    assert code == 1
+    assert "stamp: cannot read page image" in capsys.readouterr().err
+    assert telegram.calls == []
+
+
+def test_check_config_stamp_off(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert "Stamp: off\n" in out
+    assert "Stamp text" not in out
+
+
+def test_check_config_stamp_on(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text(STAMP_ON + 'text = "{{ caption }} – {{ page }}"\n')
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert (
+        "Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page height, "
+        "bundled font, colour #000000ff on #ffffffcc\n"
+    ) in out
+    assert "Stamp text (example values, page 1):\n  KW 51/2026 Sommerfest – 1\n" in out
+
+
+@pytest.mark.parametrize(
+    ("stamp", "match"),
+    [
+        ('position = "middle"', "stamp.position: must be one of"),
+        ('color = "red"', "stamp.color: must be a colour"),
+        ('text = "{{ seite }}"', "stamp.text: unknown template variable(s) seite"),
+        ('text = "{{ date "', "stamp.text: template syntax error on line 1"),
+    ],
+)
+def test_bad_stamp_exit_2(
+    workdir: Path, stamp: str, match: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (workdir / "config.toml").write_text(f"{STAMP_ON}{stamp}\n")
     for args in (["check-config"], ["once", "--dry-run", "--pdf", "in.pdf"]):
         assert main(args, {}, FakeRenderer(1), None, CLOCK) == 2
         assert match in capsys.readouterr().err

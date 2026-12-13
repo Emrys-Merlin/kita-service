@@ -7,14 +7,14 @@ so they can change without a release. So far there is one:
 
 | Key | Text | Variables |
 |---|---|---|
-| [`message.template`](configuration.md#message) | The post's text: the caption of the first page image. | all [shared variables](#variables) |
+| [`message.template`](configuration.md#message) | The post's text: the caption of the first page image. | the [shared variables](#variables) |
+| [`stamp.text`](configuration.md#stamp) | The text drawn onto the page images. | the shared variables, `page` and `caption` |
 
-The stamp ([#3](https://github.com/Emrys-Merlin/kita-service/issues/3)), the error message and
-the "no new PDF this week" notice ([#7](https://github.com/Emrys-Merlin/kita-service/issues/7))
-and the file name an ingested PDF is stored under
-([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)) arrive with their issues. Each
-template allows its own set of variables, drawn from the one table [below](#variables); the
-stamp, for example, will also get `page`, which the message does not.
+The error message and the "no new PDF this week" notice
+([#7](https://github.com/Emrys-Merlin/kita-service/issues/7)) and the file name an ingested PDF
+is stored under ([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)) arrive with their
+issues. Each template allows its own set of variables, drawn from the one table
+[below](#variables): the stamp also gets `page` and `caption`, which the message does not.
 
 ## Syntax
 
@@ -79,6 +79,13 @@ uses the current time instead and the examples for `file_name`, `pages` and `not
 | `pages` | number | The PDF's page count. | `4` |
 | `note` | text | A short text the operator gives with the PDF: `/ingest <text>` ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) or `kita-service ingest --note TEXT` ([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)). Empty when none is given, and for now always empty, also for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
 
+The stamp's text gets two more:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `page` | number | The number of the page being stamped, from 1. | `1` |
+| `caption` | text | The post's message, rendered from `message.template` for the same file and time, note included. Not available in `message.template` itself. | `KW 51/2026 Sommerfest` |
+
 `iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
 `now.isocalendar().week`, `now.month` or `now.day`.
 
@@ -89,3 +96,6 @@ at most that. Characters are counted the way Telegram counts them, in UTF-16 cod
 emoji count as two. Nothing is ever cut off: a template whose example text is too long is a
 configuration error, and a text that is too long at run time fails the run before anything is
 sent.
+
+`stamp.text` has no length limit: text that does not fit on the page
+[shrinks](configuration.md#stamp) instead.

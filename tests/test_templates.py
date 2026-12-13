@@ -8,6 +8,8 @@ from kita_service.message import render_message
 from kita_service.templates import (
     CAPTION_LIMIT,
     MESSAGE_VARIABLES,
+    STAMP_ONLY,
+    STAMP_VARIABLES,
     VARIABLES,
     TemplateRenderError,
     caption_length,
@@ -31,9 +33,9 @@ def render(source: str, now: datetime | None = None, **kw: object) -> str:
 
 
 def test_values_table_matches() -> None:
-    assert set(values(datetime(2026, 1, 1, tzinfo=UTC))) == set(VARIABLES)
-    assert set(VARIABLES) == MESSAGE_VARIABLES
-    assert "page" not in MESSAGE_VARIABLES
+    assert set(values(datetime(2026, 1, 1, tzinfo=UTC))) == MESSAGE_VARIABLES
+    assert set(VARIABLES) == MESSAGE_VARIABLES | STAMP_ONLY == STAMP_VARIABLES
+    assert not MESSAGE_VARIABLES & STAMP_ONLY
 
 
 def test_berlin_date_just_after_midnight_utc_offset() -> None:

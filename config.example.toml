@@ -26,6 +26,27 @@ max_age_days = 14
 # given with `/ingest <text>` or `kita-service ingest --note TEXT`, empty otherwise.
 template = "KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"
 
+[stamp]
+# An optional text drawn onto the page images before they are sent, in a box so it stays
+# legible on any page. Off until switched on.
+enabled = false
+# A Jinja2 template, like message.template, with two more variables: `caption` (the rendered
+# message above) and `page` (the page number). A multi-line text is stamped line by line.
+text = "{{ caption }}"
+# Which pages get the stamp: "first" or "all".
+pages = "first"
+# Where: top-left, top-center, top-right, bottom-left, bottom-center or bottom-right.
+position = "top-right"
+# Text height and the distance from the page edges, as fractions of the page height, so the
+# stamp looks the same at any render.dpi. Text wider than the page shrinks to fit.
+font_size = 0.025
+margin = 0.015
+# Text and box colours as #rrggbb or #rrggbbaa (aa = opacity, 00 transparent, ff opaque).
+color = "#000000"
+background = "#ffffffcc"
+# Optional path of a TrueType/OpenType font file; without it, Pillow's bundled font is used.
+# font = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
 [telegram]
 # Send the original PDF as a document after the page images.
 send_pdf = true

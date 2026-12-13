@@ -65,6 +65,13 @@ A `message.txt` from an earlier run is removed first. A message longer than 1024
 template that fails on these values, fails the run with an error naming `message.template`
 (exit code 1), and no `message.txt` is written.
 
+If the [stamp](configuration.md#stamp) is on, the page images are stamped next, in place, so the
+files in the folder (and, with `--dry-run`, the ones you look at) are the ones that are sent. The
+command prints `stamped N page(s)` (`Dry run: stamped N page(s)` with `--dry-run`); a page whose
+stamp text is empty is left as it is. A page image that cannot be read fails the run with
+`stamp: cannot read page image …` (exit code 1). With the stamp off, the page files are not
+touched.
+
 #### Sending
 
 Without `--dry-run`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are
@@ -120,9 +127,12 @@ Config file: config.toml
 Timezone: Europe/Berlin
 Render: 150 dpi, JPEG quality 90
 Source: files matching '*.pdf' in pcloud:Kita/Plan, modified since 2026-11-28 18:00 CET (14 day(s))
-Telegram: page images, then the PDF; bot and chat set
 Message (example values):
   KW 50/2026 Sommerfest
+Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page height, bundled font, colour #000000ff on #ffffffcc
+Stamp text (example values, page 1):
+  KW 50/2026 Sommerfest
+Telegram: page images, then the PDF; bot and chat set
 Log level: INFO
 Config OK: config.toml
 ```
@@ -137,6 +147,11 @@ them; it never shows the token.
 The `Message` lines show [`message.template`](configuration.md#message) rendered for the current
 time, with the [example values](templates.md#variables) for the file name, the page count and
 the note; `(empty)` if the text is empty.
+
+The `Stamp` line is `Stamp: off` while [`stamp.enabled`](configuration.md#stamp) is `false`.
+When it is on, the line lists the stamp's settings (colours as `#rrggbbaa`), and the
+`Stamp text` lines show [`stamp.text`](configuration.md#stamp) for page 1, with the message
+above as `caption` and the same example values.
 
 ### Coming later
 

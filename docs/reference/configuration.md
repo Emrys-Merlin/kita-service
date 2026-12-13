@@ -26,6 +26,15 @@ names the key (for example `render.dpii`).
 | `source.pattern` | `"*.pdf"` | non-empty glob, no `/` | Which file names in the remote folder a run considers. Matched against the name only, ignoring upper/lower case. |
 | `source.max_age_days` | `14` | 0–3650 | Ignore files modified more than this many days ago. `0` means no limit. |
 | `message.template` | `"KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"` | a [template](templates.md), at most 1024 characters rendered | The post's text, see [Message](#message). |
+| `stamp.enabled` | `false` | `true` or `false` | Draw the [stamp](#stamp) onto the page images. |
+| `stamp.text` | `"{{ caption }}"` | a [template](templates.md) | The stamp's text; the default is the post's message. |
+| `stamp.pages` | `"first"` | `"first"` or `"all"` | Which pages get the stamp. |
+| `stamp.position` | `"top-right"` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` | Where on the page. |
+| `stamp.font_size` | `0.025` | 0.005–0.5 | Height of the text as a fraction of the page height. |
+| `stamp.margin` | `0.015` | 0–0.25 | Distance of the box from the page edges, as a fraction of the page height. |
+| `stamp.color` | `"#000000"` | `#rrggbb` or `#rrggbbaa` | Colour of the text. |
+| `stamp.background` | `"#ffffffcc"` | `#rrggbb` or `#rrggbbaa` | Colour of the box behind the text; `cc` is 80 % opaque. |
+| `stamp.font` | *(none)* | path of a TrueType/OpenType file | The font; without it, the font bundled with Pillow. |
 | `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
@@ -57,6 +66,38 @@ have at most 1024 characters ([length limit](templates.md#length-limit)). It may
 TOML string (`"""…"""`). An empty text means a post without a caption.
 
 The default gives `KW 51/2026`, or `KW 51/2026 Sommerfest` when the note is `Sommerfest`.
+
+### Stamp
+
+The stamp is a short text drawn onto the page images before they are sent, so the pictures in a
+shared album can be told apart. It is off by default (`stamp.enabled = false`); while it is off
+the page files are not changed at all.
+
+- **Text.** `stamp.text` is a [Jinja2 template](templates.md) with the
+  [shared variables](templates.md#variables) plus two of its own: `caption`, the post's
+  [message](#message) as rendered for this file, and `page`, the number of the page being stamped.
+  The default `{{ caption }}` stamps the message (`KW 51/2026`, or `KW 51/2026 Sommerfest` with
+  a note); `{{ date }} · {{ page }}/{{ pages }}` would number the pages instead. A multi-line text
+  is stamped line by line. A page whose text is empty is left as it is. Like the message, the
+  template is checked when the config loads, also while the stamp is off.
+- **Pages and place.** `stamp.pages` is `"first"` or `"all"`; `stamp.position` is one of the six
+  places on the top or bottom edge. Several lines are aligned to the same side.
+- **Size.** `stamp.font_size` and `stamp.margin` are fractions of the page height, so the stamp
+  looks the same at any [`render.dpi`](#config-file): at the defaults, on an A4 page at 150 dpi
+  (1754 px high), the text is 44 px high and its box sits 26 px from the edges.
+- **Too long.** Text wider than the page less both margins shrinks until it fits, down to 6 px;
+  a text that is still too wide then is cut off at the right edge of the page. Nothing fails.
+- **Look.** The text is drawn in `stamp.color` on a box in `stamp.background` that reaches a
+  little beyond it, so the stamp stays legible on any page. Both colours take an optional
+  opacity: `#ffffffcc` is white at 80 %, `#ffffff00` is no box at all. Hex colours only, no
+  colour names.
+- **Font.** Without `stamp.font`, the stamp uses the font bundled with Pillow, so the container
+  needs no font package. `stamp.font` takes the path of a TrueType or OpenType file instead (it
+  must be readable inside the container, for example on a mounted volume); a file that cannot be
+  loaded is a configuration error.
+
+Stamped pages are saved again as JPEG with [`render.jpeg_quality`](#config-file); no other image
+processing happens.
 
 Each later issue adds its own keys here.
 

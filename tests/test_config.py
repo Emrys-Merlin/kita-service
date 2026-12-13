@@ -19,6 +19,7 @@ from kita_service.config import (
     telegram_settings,
     work_dir,
 )
+from kita_service.stamp import Pages, Position, StampStyle
 
 ROOT = Path(__file__).parent.parent
 
@@ -227,3 +228,81 @@ def test_message_template_multiline() -> None:
 def test_message_template_errors(data: dict, match: str) -> None:
     with pytest.raises(ConfigError, match=match):
         parse_config(data)
+
+
+def test_stamp_defaults() -> None:
+    stamp = parse_config({}).stamp
+    assert stamp.enabled is False
+    assert stamp.text.source == "{{ caption }}"
+    assert stamp.pages is Pages.FIRST
+    assert stamp.style == StampStyle(
+        position=Position.TOP_RIGHT,
+        font_size=0.025,
+        margin=0.015,
+        color=(0, 0, 0, 255),
+        background=(255, 255, 255, 204),
+        font=None,
+    )
+
+
+def test_stamp_values() -> None:
+    stamp = parse_config(
+        {
+            "stamp": {
+                "enabled": True,
+                "text": "{{ date }} – Seite {{ page }}/{{ pages }} {{ caption }}",
+                "pages": "all",
+                "position": "bottom-center",
+                "font_size": 0.04,
+                "margin": 0,
+                "color": "#ff0000",
+                "background": "#00000080",
+            }
+        }
+    ).stamp
+    assert stamp.enabled
+    assert stamp.pages is Pages.ALL
+    assert stamp.style == StampStyle(
+        Position.BOTTOM_CENTER, 0.04, 0.0, (255, 0, 0, 255), (0, 0, 0, 128), None
+    )
+
+
+@pytest.mark.parametrize(
+    ("stamp", "match"),
+    [
+        ({"enabled": "yes"}, r"stamp\.enabled: must be true or false"),
+        ({"text": "{{ date "}, r"stamp\.text: template syntax error on line 1"),
+        ({"text": "{{ seite }}"}, r"stamp\.text: unknown template variable\(s\) seite"),
+        ({"text": "{{ now.__class__ }}"}, r"stamp\.text: .*SecurityError"),
+        ({"text": 5}, r"stamp\.text: must be a string"),
+        ({"pages": "last"}, r"stamp\.pages: must be one of first, all"),
+        ({"position": "middle"}, r"stamp\.position: must be one of top-left, .*bottom-right"),
+        ({"position": "top_right"}, r"stamp\.position"),
+        ({"font_size": 0}, r"stamp\.font_size: must be between 0\.005 and 0\.5"),
+        ({"font_size": 30}, r"stamp\.font_size: must be between"),
+        ({"font_size": "big"}, r"stamp\.font_size: must be a number"),
+        ({"font_size": True}, r"stamp\.font_size: must be a number"),
+        ({"margin": -0.1}, r"stamp\.margin: must be between 0\.0 and 0\.25"),
+        ({"color": "black"}, r"stamp\.color: must be a colour as #rrggbb or #rrggbbaa"),
+        ({"background": "#fff"}, r"stamp\.background: must be a colour"),
+        ({"font": "/no/such/font.ttf"}, r"stamp\.font: cannot load font"),
+        ({"font": ""}, r"stamp\.font: must be the path of a font file"),
+        ({"size": 3}, r"stamp: unknown key\(s\) stamp\.size"),
+    ],
+)
+def test_stamp_invalid(stamp: dict[str, object], match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"stamp": stamp})
+
+
+def test_stamp_checked_while_disabled() -> None:
+    with pytest.raises(ConfigError, match=r"stamp\.text"):
+        parse_config({"stamp": {"enabled": False, "text": "{{ datum }}"}})
+
+
+@pytest.mark.parametrize("variable", ["page", "caption"])
+def test_stamp_only_variables_not_in_message(variable: str) -> None:
+    with pytest.raises(
+        ConfigError, match=rf"message\.template: unknown template variable.*{variable}"
+    ):
+        parse_config({"message": {"template": f"{{{{ {variable} }}}}"}})

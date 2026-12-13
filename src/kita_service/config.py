@@ -14,8 +14,11 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kita_service.errors import ConfigError
+from kita_service.stamp import Pages, Position, StampStyle, check_font, parse_color
 from kita_service.templates import (
+    EXAMPLE_PAGE,
     MESSAGE_VARIABLES,
+    STAMP_VARIABLES,
     Template,
     TemplateRenderError,
     check_caption,
@@ -30,6 +33,11 @@ DPI_RANGE = (72, 300)
 JPEG_QUALITY_RANGE = (1, 100)
 MAX_AGE_DAYS_RANGE = (0, 3650)
 DEFAULT_MESSAGE_TEMPLATE = "KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"
+DEFAULT_STAMP_TEXT = "{{ caption }}"
+DEFAULT_STAMP_COLOR = "#000000"
+DEFAULT_STAMP_BACKGROUND = "#ffffffcc"
+STAMP_FONT_SIZE_RANGE = (0.005, 0.5)
+STAMP_MARGIN_RANGE = (0.0, 0.25)
 
 
 @dataclass(frozen=True)
@@ -59,6 +67,20 @@ class MessageConfig:
     template: Template = field(default_factory=_default_message_template)
 
 
+def _default_stamp_text() -> Template:
+    return compile_template(DEFAULT_STAMP_TEXT, STAMP_VARIABLES, "stamp.text")
+
+
+@dataclass(frozen=True)
+class StampConfig:
+    """The optional text drawn onto the page images; off by default."""
+
+    enabled: bool = False
+    text: Template = field(default_factory=_default_stamp_text)
+    pages: Pages = Pages.FIRST
+    style: StampStyle = field(default_factory=StampStyle)
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     """What a post contains besides the page images."""
@@ -74,6 +96,7 @@ class Config:
     render: RenderConfig = field(default_factory=RenderConfig)
     source: SourceConfig = field(default_factory=SourceConfig)
     message: MessageConfig = field(default_factory=MessageConfig)
+    stamp: StampConfig = field(default_factory=StampConfig)
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
 
 
@@ -122,13 +145,17 @@ def load_config(path: Path) -> Config:
 
 def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate the parsed TOML `data`; missing keys take their defaults."""
-    _reject_unknown(data, {"timezone", "render", "source", "message", "telegram"}, "config")
+    _reject_unknown(
+        data, {"timezone", "render", "source", "message", "stamp", "telegram"}, "config"
+    )
     timezone = _timezone(data.get("timezone", DEFAULT_TIMEZONE))
+    message = _message(_table(data.get("message"), "message"), timezone)
     return Config(
         timezone=timezone,
         render=_render(_table(data.get("render"), "render")),
         source=_source(_table(data.get("source"), "source")),
-        message=_message(_table(data.get("message"), "message"), timezone),
+        message=message,
+        stamp=_stamp(_table(data.get("stamp"), "stamp"), timezone, message),
         telegram=_telegram(_table(data.get("telegram"), "telegram")),
     )
 
@@ -186,6 +213,77 @@ def _message(table: Mapping[str, Any], timezone: ZoneInfo) -> MessageConfig:
     except TemplateRenderError as e:
         raise ConfigError(f"{e} (with example values)") from e
     return MessageConfig(template=template)
+
+
+def _stamp(table: Mapping[str, Any], timezone: ZoneInfo, message: MessageConfig) -> StampConfig:
+    _reject_unknown(
+        table,
+        {
+            "enabled",
+            "text",
+            "pages",
+            "position",
+            "font_size",
+            "margin",
+            "color",
+            "background",
+            "font",
+        },
+        "stamp",
+    )
+    enabled = table.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError(f"stamp.enabled: must be true or false, got {enabled!r}")
+    text = compile_template(table.get("text", DEFAULT_STAMP_TEXT), STAMP_VARIABLES, "stamp.text")
+    # Render once with example values (the caption is the example message), so a template that
+    # fails on them is a config error now, whether or not the stamp is enabled.
+    values = example_values(timezone)
+    try:
+        caption = message.template.render(values)
+        text.render(values | {"page": EXAMPLE_PAGE, "caption": caption})
+    except TemplateRenderError as e:
+        raise ConfigError(f"{e} (with example values)") from e
+    font = table.get("font")
+    if font is not None:
+        if not isinstance(font, str) or not font.strip():
+            raise ConfigError(f"stamp.font: must be the path of a font file, got {font!r}")
+        check_font(Path(font), "stamp.font")
+    defaults = StampStyle()
+    style = StampStyle(
+        position=_choice(
+            table.get("position", defaults.position.value), Position, "stamp.position"
+        ),
+        font_size=_fraction(
+            table.get("font_size", defaults.font_size), "stamp.font_size", *STAMP_FONT_SIZE_RANGE
+        ),
+        margin=_fraction(table.get("margin", defaults.margin), "stamp.margin", *STAMP_MARGIN_RANGE),
+        color=parse_color(table.get("color", DEFAULT_STAMP_COLOR), "stamp.color"),
+        background=parse_color(
+            table.get("background", DEFAULT_STAMP_BACKGROUND), "stamp.background"
+        ),
+        font=None if font is None else Path(font),
+    )
+    return StampConfig(
+        enabled=enabled,
+        text=text,
+        pages=_choice(table.get("pages", Pages.FIRST.value), Pages, "stamp.pages"),
+        style=style,
+    )
+
+
+def _choice[E: (Pages, Position)](raw: object, kind: type[E], where: str) -> E:
+    allowed = [member.value for member in kind]
+    if not isinstance(raw, str) or raw not in allowed:
+        raise ConfigError(f"{where}: must be one of {', '.join(allowed)}; got {raw!r}")
+    return kind(raw)
+
+
+def _fraction(raw: object, where: str, low: float, high: float) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ConfigError(f"{where}: must be a number (a fraction of the page height), got {raw!r}")
+    if not low <= raw <= high:
+        raise ConfigError(f"{where}: must be between {low} and {high}, got {raw}")
+    return float(raw)
 
 
 def _telegram(table: Mapping[str, Any]) -> TelegramConfig:
@@ -285,6 +383,7 @@ __all__ = [
     "RcloneLocation",
     "RenderConfig",
     "SourceConfig",
+    "StampConfig",
     "TelegramConfig",
     "TelegramSettings",
     "config_path",
