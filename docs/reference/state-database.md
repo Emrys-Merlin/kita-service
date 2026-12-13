@@ -31,7 +31,7 @@ refer to `posts.id`.
 
 ## Schema version
 
-The schema version is `PRAGMA user_version`; the current one is **1**. Every command that opens
+The schema version is `PRAGMA user_version`; the current one is **2**. Every command that opens
 the database applies the migrations from the stored version up to its own, each in one
 transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
 appended, never changed.
@@ -43,6 +43,7 @@ older image after a rollback past a schema change.
 | Version | Change |
 |---|---|
 | 1 | `posts`, `messages`, `seen_files`, `weekly_checks` |
+| 2 | `error_notifications` |
 
 ## Tables
 
@@ -127,8 +128,8 @@ stays unseen, so the next check fetches it again and resumes the post. Files out
 
 The scheduled weekly folder check, one row per ISO week, so it and the "nothing new" notice
 happen at most once per week. Key: (`iso_year`, `iso_week`). Written by the schedule
-([#8](https://github.com/Emrys-Merlin/kita-service/issues/8)) and the notice
-([#7](https://github.com/Emrys-Merlin/kita-service/issues/7)); `once` does not write it.
+([#8](https://github.com/Emrys-Merlin/kita-service/issues/8)) and the
+["nothing new" notice](configuration.md#notices); `once` does not write it.
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -139,3 +140,30 @@ happen at most once per week. Key: (`iso_year`, `iso_week`). Written by the sche
 | `posted` | `INTEGER` | yes | How many files the completed check posted. |
 | `notice_sent_at` | `TEXT` | yes | Moment the "nothing new" notice for the week was sent; empty if not. |
 | `notice_message_id` | `INTEGER` | yes | Telegram's message ID of that notice. |
+
+The notice is due once the check for the week has completed, posted nothing, no completed post
+of any `source` was started in the week, and `notice_sent_at` is empty. A notice that failed to
+send leaves both notice columns empty, so it is tried again.
+
+### `error_notifications`
+
+Every [error message](configuration.md#errors) sent to the chat, recorded right after Telegram
+confirmed it. An error is not sent again while a row with the same ISO week, `step` and `error`
+has no `resolved_at`. Key: `id`.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | no | Row ID. |
+| `iso_year` | `INTEGER` | no | ISO year of the week the message was sent in. |
+| `iso_week` | `INTEGER` | no | ISO week the message was sent in. |
+| `step` | `TEXT` | no | The step that failed, see below. |
+| `error` | `TEXT` | no | The error as it went into the message: one line, at most 300 characters, secrets and timestamps removed. |
+| `sent_at` | `TEXT` | no | Moment Telegram confirmed it. |
+| `message_id` | `INTEGER` | no | Telegram's message ID of the error message. |
+| `reply_to` | `INTEGER` | yes | The message it answers (a bot command); empty for the run's own errors. |
+| `resolved_at` | `TEXT` | yes | Moment a later run succeeded; from then on the same error is sent again. Empty while the error is open. |
+
+`step` values: `fetch`, `render`, `stamp`, `message`, `send`; what each means is in
+[Troubleshoot](../how-to/operate/troubleshoot.md). More may be added later. An error message
+that failed to send is not recorded. An error message that answers a command (`reply_to`) is
+always sent, also when the same error is open.

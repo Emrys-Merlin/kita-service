@@ -82,6 +82,8 @@ nav:
       - First deployment: tutorials/first-deployment.md
   - How-to guides:
       - how-to/index.md
+      - Operate:
+          - Troubleshoot: how-to/operate/troubleshoot.md
       - Develop:
           - Run locally: how-to/develop/run-locally.md
           - Release: how-to/develop/release.md

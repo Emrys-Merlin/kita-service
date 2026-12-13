@@ -36,6 +36,8 @@ names the key (for example `render.dpii`).
 | `stamp.background` | `"#ffffffcc"` | `#rrggbb` or `#rrggbbaa` | Colour of the box behind the text; `cc` is 80 % opaque. |
 | `stamp.font` | *(none)* | path of a TrueType/OpenType file | The font; without it, the font bundled with Pillow. |
 | `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
+| `errors.template` | `"⚠️ kita-service: {{ step }} failed — {{ error }}"` | a [template](templates.md), at most 4096 characters rendered | The message sent to the chat when a step fails, see [Errors](#errors). Empty: no error messages. |
+| `notices.nothing_new` | `"Diese Woche keine neue PDF gefunden."` | a [template](templates.md), at most 4096 characters rendered | The notice for a week without a new PDF, see [Notices](#notices). Empty: no notice. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -101,6 +103,44 @@ the page files are not changed at all.
 
 Stamped pages are saved again as JPEG with [`render.jpeg_quality`](#config-file); no other image
 processing happens.
+
+### Errors
+
+When a step of a run fails, kita-service logs the failure with its traceback and sends one short
+text message to `TELEGRAM_CHAT_ID`, rendered from `errors.template`. It is a
+[Jinja2 template](templates.md) with the [time variables](templates.md#variables) and two of its
+own: `step`, the step that failed, and `error`, what went wrong. The default gives
+
+```text
+⚠️ kita-service: fetch failed — list: rclone failed with exit code 3: directory not found
+```
+
+- **Steps.** `fetch`, `render`, `stamp`, `message` and `send`; what each covers and what to do
+  about it is in [Troubleshoot](../how-to/operate/troubleshoot.md).
+- **The error text.** The error's message on one line (line breaks and runs of spaces become one
+  space), without log timestamps, cut to 300 characters with `…`. The bot token never appears;
+  neither does anything that looks like a credential: other bot tokens, `user:password@` in a
+  URL, `Bearer …`, values of keys such as `token`, `access_token`, `password` or `secret`, and
+  long runs of mixed letters and digits are replaced by `***`.
+- **At most once.** An error message is sent at most once per ISO week for the same `step` and
+  the same error text, until a run succeeds; a different error, or the same one in the next ISO
+  week, is sent at once. The sent messages are recorded in the
+  [state database](state-database.md#error_notifications).
+- **Telegram is the problem.** If the error message itself cannot be sent, that is only logged.
+- **Text.** The rendered text may have at most 4096 characters (a Telegram message); a longer
+  one is cut. A template that fails on the real values is logged, and the error goes out in the
+  fixed text `kita-service: STEP failed — ERROR` instead. An empty template turns error messages
+  off; failures are still logged and still set the exit code.
+
+### Notices
+
+`notices.nothing_new` is the text sent when the scheduled weekly check (the long-running service,
+[#8](https://github.com/Emrys-Merlin/kita-service/issues/8)) finds no new PDF. It is not
+an error and does not use `errors.template`. It is sent at most once per ISO week, and only if
+nothing at all was posted in that week, also not with `/ingest`. `once` never sends it, it only
+prints `nothing new`. The template has the [time variables](templates.md#variables). An empty
+template turns the notice off. When it is sent is described in
+[The weekly run](../explanation/weekly-run.md).
 
 Each later issue adds its own keys here.
 
