@@ -31,7 +31,7 @@ refer to `posts.id`.
 
 ## Schema version
 
-The schema version is `PRAGMA user_version`; the current one is **3**. Every command that opens
+The schema version is `PRAGMA user_version`; the current one is **4**. Every command that opens
 the database applies the migrations from the stored version up to its own, each in one
 transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
 appended, never changed.
@@ -45,6 +45,7 @@ older image after a rollback past a schema change.
 | 1 | `posts`, `messages`, `seen_files`, `weekly_checks` |
 | 2 | `error_notifications` |
 | 3 | `weekly_checks.missed_reported_at` |
+| 4 | `service_state` |
 
 ## Tables
 
@@ -142,7 +143,7 @@ slot's catch-up reaches into the next week). Written by `run`'s schedule and the
 | `posted` | `INTEGER` | yes | How many files the completed check posted. |
 | `notice_sent_at` | `TEXT` | yes | Moment the "nothing new" notice for the week was sent; empty if not. |
 | `notice_message_id` | `INTEGER` | yes | Telegram's message ID of that notice. |
-| `missed_reported_at` | `TEXT` | yes | Moment the check was reported as missed: its catch-up window ended before it completed. Set once; the week's check is then neither run nor reported again. |
+| `missed_reported_at` | `TEXT` | yes | Moment the check was reported as missed: its catch-up window ended before it completed. Set once; the week's check is then neither run nor reported again. A week whose window ended before [`service_state.first_run_at`](#service_state) is never reported and gets no row. |
 
 The notice is due once the check for the week has completed, posted nothing, no completed post
 of any `source` was started in the week, and `notice_sent_at` is empty. A notice that failed to
@@ -170,3 +171,13 @@ has no `resolved_at`. Key: `id`.
 [Troubleshoot](../how-to/operate/troubleshoot.md). More may be added later. An error message
 that failed to send is not recorded. An error message that answers a command (`reply_to`) is
 always sent, also when the same error is open.
+
+### `service_state`
+
+Facts about the service itself, in at most one row (`id` is always `1`). Written by
+[`run`](cli.md#run) when it starts; `once` does not write it.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | no | Always `1`. |
+| `first_run_at` | `TEXT` | no | Moment `run` first started with this database. Set once, never changed. A weekly check whose catch-up window ended before it is not reported as missed: a new installation starts without an error message about the week before it. |

@@ -168,9 +168,10 @@ template turns the notice off. When it is sent is described in
   `schedule` is sent (for example `⚠️ kita-service: schedule failed — the weekly check for
   2026-W50 did not complete before its catch-up window ended (2026-12-15 18:00 CET); …`), and
   nothing more is done for that week. Files not posted stay new and are posted by the next
-  week's check, as long as they are still within `source.max_age_days`. This also happens on
-  the first start of a new installation outside a window: the previous week's check is reported
-  as missed once.
+  week's check, as long as they are still within `source.max_age_days`. Only windows that ended
+  after the service first ran are reported (the first start is recorded in the
+  [state database](state-database.md#service_state)): a new installation started outside a
+  window sends nothing about the week before it and waits for the next slot.
 - **Nothing new.** A completed check that posted nothing sends the ["nothing new"
   notice](#notices), if nothing else was posted in the slot's week.
 - **Tick.** Every `schedule.tick` the service looks at the

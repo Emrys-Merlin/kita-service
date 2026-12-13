@@ -40,6 +40,7 @@ def test_migrates_empty_db(tmp_path: Path) -> None:
         "messages",
         "posts",
         "seen_files",
+        "service_state",
         "weekly_checks",
     ]
     conn.close()
@@ -68,7 +69,7 @@ def test_migrates_version_1(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == SCHEMA_VERSION == 3
+        assert store.schema_version == SCHEMA_VERSION == 4
         assert [post.file_name for post in store.posts()] == ["a.pdf"]
         assert store.error_notifications() == []
 
@@ -87,7 +88,7 @@ def test_migrates_version_2_keeps_weekly_checks(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == 3
+        assert store.schema_version == SCHEMA_VERSION
         check = store.weekly_check(WEEK)
         assert check is not None
         assert (check.completed_at, check.posted, check.missed_reported_at) == (T0, 1, None)

@@ -90,6 +90,8 @@ class Service:
         """
         server = await _start_health_server(self.health, self.clock, health_port)
         self.health.start(self.clock.now())
+        # Once per database: slots whose window ended before this are not reported as missed.
+        await self.locked(self.store.record_first_run, self.clock.now())
         stopped = asyncio.create_task(stop.wait())
         running = [asyncio.create_task(task(stop)) for task in tasks]
         try:

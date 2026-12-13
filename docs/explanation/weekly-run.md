@@ -116,7 +116,8 @@ flowchart TD
   files that were not posted are still new, and the next week's check posts them, provided they
   are still within `source.max_age_days` — which is why `check-config` warns when that limit is
   shorter than one week plus the catch-up window. A brand-new installation started outside a
-  window reports the previous week as missed once, for the same reason.
+  window reports nothing: the service remembers when it first ran, and a window that ended before
+  that was not missed, it was never its job.
 - **Nothing new.** A check that completes without posting anything sends the "nothing new"
   notice, unless something else (an `/ingest`) was posted in the slot's week.
 

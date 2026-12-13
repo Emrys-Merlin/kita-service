@@ -53,6 +53,7 @@ def test_within_catch_up_runs_for_the_slots_week(store: Store) -> None:
 
 
 def test_after_catch_up_missed_once(store: Store) -> None:
+    store.record_first_run(SLOT - timedelta(days=30))  # the host was off over the window
     decision = due(CONFIG, store, END)
     assert (decision.action, decision.week, decision.until) == (Action.MISSED, W50, END)
     store.record_missed_reported(W50, END)
@@ -78,6 +79,7 @@ def test_retry_interval(store: Store) -> None:
 
 
 def test_retry_after_the_window_is_missed(store: Store) -> None:
+    store.record_first_run(SLOT)
     store.record_check_attempt(W50, END - timedelta(minutes=10))
     decision = due(CONFIG, store, END - timedelta(minutes=5))
     assert (decision.action, decision.until) == (Action.WAIT, END)
@@ -98,9 +100,26 @@ def test_ingest_post_does_not_complete_the_check(store: Store) -> None:
     assert due(CONFIG, store, SLOT).action is Action.RUN
 
 
-def test_fresh_state_long_after_the_slot_is_missed(store: Store) -> None:
-    decision = due(CONFIG, store, datetime(2026, 12, 18, 12, 0, tzinfo=BERLIN))
-    assert (decision.action, decision.week) == (Action.MISSED, W50)
+def test_window_ended_before_the_first_run_is_ignored(store: Store) -> None:
+    """A new installation: the week before it is not reported as missed."""
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=BERLIN)
+    for first_run in (None, now, END):
+        if first_run is not None:
+            store.record_first_run(first_run)
+        decision = due(CONFIG, store, now)
+        assert (decision.action, decision.week, decision.until) == (Action.WAIT, W50, NEXT)
+
+
+def test_window_open_at_the_first_run_is_missed(store: Store) -> None:
+    store.record_first_run(END - timedelta(seconds=1))
+    assert due(CONFIG, store, END).action is Action.MISSED
+
+
+def test_first_run_is_recorded_once(store: Store) -> None:
+    assert store.first_run() is None
+    store.record_first_run(SLOT)
+    store.record_first_run(SLOT + timedelta(days=1))
+    assert store.first_run() == SLOT
 
 
 def test_now_in_any_timezone(store: Store) -> None:
@@ -133,6 +152,7 @@ def test_spring_switch_skipped_time() -> None:
     slot = slot_of(config.schedule, BERLIN, IsoWeek(2026, 13))
     assert slot.astimezone(UTC) == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
     with Store(":memory:") as store:
+        store.record_first_run(datetime(2026, 3, 1, tzinfo=UTC))
         assert due(config, store, datetime(2026, 3, 29, 1, 29, tzinfo=UTC)).action is Action.MISSED
         assert due(config, store, datetime(2026, 3, 29, 1, 30, tzinfo=UTC)).action is Action.RUN
 

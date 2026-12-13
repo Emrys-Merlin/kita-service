@@ -116,8 +116,9 @@ The weekly check did not complete before its catch-up window ended, for example
 
 - Look for an earlier error message of that week: the check kept failing in that step, and its
   section above says what to do.
-- No earlier error: the service was not running during the whole window (the host was off, or
-  the service was started for the first time outside a window). Nothing to fix.
+- No earlier error: the service was not running during the whole window (the host was off or
+  the service stopped). Nothing to fix. A new installation does not get this message for weeks
+  before its first start.
 
 The files that were not posted are posted by the next week's check. To post them now, run
 `kita-service once` (for example `podman exec kita-service kita-service once`, with your

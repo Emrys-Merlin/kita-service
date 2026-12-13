@@ -7,7 +7,9 @@ Sunday slot's catch-up window reaches into the next ISO week. The check of that 
 
 - **run now** if `slot <= now < slot + catch_up`, the week's check has not completed and its
   last attempt (if any) was at least `retry_interval` ago;
-- **missed** once `now >= slot + catch_up` without a completed check, until that is reported;
+- **missed** once `now >= slot + catch_up` without a completed check, until that is reported —
+  but only if the service first ran before the window ended: a new installation does not
+  report weeks from before it (the slot is then ignored);
 - otherwise **wait**, until the moment the answer can change (`Decision.until`).
 
 Only the week's `weekly_checks` row counts: posts from `/ingest` or an on-demand check do not
@@ -52,6 +54,10 @@ class WeeklyChecks(Protocol):
     """The part of the state `due` reads (`kita_service.store.Store` has it)."""
 
     def weekly_check(self, week: IsoWeek) -> WeeklyCheck | None: ...
+
+    def first_run(self) -> datetime | None:
+        """When the service first ran; None if never (then it is running for the first time)."""
+        ...
 
 
 def slot_of(schedule: ScheduleConfig, timezone: ZoneInfo, week: IsoWeek) -> datetime:
@@ -101,6 +107,11 @@ def due(config: Config, checks: WeeklyChecks, now: datetime) -> Decision:
     if check is not None and check.completed_at is not None:
         return decision(Action.WAIT, following, f"the check for {week} has completed")
     if now >= end:
+        first_run = checks.first_run()
+        if first_run is None or to_utc(first_run) >= end:
+            return decision(
+                Action.WAIT, following, f"the window for {week} ended before the first run"
+            )
         if check is not None and check.missed_reported_at is not None:
             return decision(Action.WAIT, following, f"the check for {week} was missed")
         return decision(Action.MISSED, end, f"the catch-up window for {week} has ended")

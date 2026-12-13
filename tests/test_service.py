@@ -92,10 +92,12 @@ def test_catch_up_posts_new_files_oldest_first_once(tmp_path: Path) -> None:
 
 
 def test_after_the_catch_up_window_posts_nothing_and_notifies_once(tmp_path: Path) -> None:
+    """The host was off over the whole window: the service had run before the slot."""
     clock = FixedClock(END + timedelta(hours=1))
     telegram = FakeTelegramClient()
     source = two_files()
     with Store(":memory:") as store:
+        store.record_first_run(SLOT - timedelta(days=30))
         run_ticks(service(tmp_path, store, source, telegram, clock), 5)
         run_ticks(service(tmp_path, store, source, telegram, clock), 5)  # a restart
         (text,) = texts(telegram)
@@ -113,6 +115,32 @@ def test_after_the_catch_up_window_posts_nothing_and_notifies_once(tmp_path: Pat
         clock.set(SLOT + timedelta(days=7))
         run_ticks(service(tmp_path, store, source, telegram, clock), 1)
         assert sent_files(telegram) == ["page-2.jpg", "a.pdf", "page-2.jpg", "b.pdf"]
+
+
+def test_fresh_install_after_the_window_sends_and_records_nothing(tmp_path: Path) -> None:
+    clock = FixedClock(END + timedelta(hours=1))
+    telegram = FakeTelegramClient()
+    source = two_files()
+    with Store(":memory:") as store:
+        run_ticks(service(tmp_path, store, source, telegram, clock), 5)
+        assert telegram.calls == []
+        assert source.copied == []
+        assert store.weekly_check(W50) is None
+        assert store.first_run() == END + timedelta(hours=1)
+        # The next slot runs as usual, and posts the files.
+        clock.set(SLOT + timedelta(days=7))
+        run_ticks(service(tmp_path, store, source, telegram, clock), 1)
+        assert sent_files(telegram) == ["page-2.jpg", "a.pdf", "page-2.jpg", "b.pdf"]
+        assert store.first_run() == END + timedelta(hours=1)  # recorded once
+
+
+def test_fresh_install_inside_the_window_runs_the_check(tmp_path: Path) -> None:
+    clock = FixedClock(END - timedelta(hours=1))
+    telegram = FakeTelegramClient()
+    with Store(":memory:") as store:
+        run_ticks(service(tmp_path, store, two_files(), telegram, clock), 3)
+        assert sent_files(telegram) == ["page-2.jpg", "a.pdf", "page-2.jpg", "b.pdf"]
+        assert store.check_completed(W50)
 
 
 def test_nothing_new_sends_one_notice(tmp_path: Path) -> None:

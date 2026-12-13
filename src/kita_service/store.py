@@ -9,6 +9,8 @@ The store holds
 - the **sent messages** of each post, one row per step (`album:1`, `document`, …), recorded right
   after Telegram confirmed it, so a post that failed halfway resumes with the next step;
 - the **weekly checks**: one row per ISO week, for the schedule and the "nothing new" notice;
+- the **service state**: when `run` first ran, so a new installation does not report weeks
+  from before it as missed;
 - the **error notifications**: every error message sent to the chat, so the same error is not
   sent again in the same ISO week until a run succeeds.
 
@@ -179,6 +181,12 @@ _MIGRATIONS: tuple[str, ...] = (
     """,
     """
     ALTER TABLE weekly_checks ADD COLUMN missed_reported_at TEXT;
+    """,
+    """
+    CREATE TABLE service_state (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        first_run_at TEXT NOT NULL
+    );
     """,
 )
 
@@ -456,6 +464,20 @@ class Store:
             " ON CONFLICT (iso_year, iso_week) DO UPDATE SET "
             + ", ".join(f"{c} = excluded.{c}" for c in columns),
             (week.year, week.week, *values.values()),
+        )
+
+    # Service state
+
+    def first_run(self) -> datetime | None:
+        """When `run` first ran against this database; None if it never did."""
+        row = self._conn.execute("SELECT first_run_at FROM service_state WHERE id = 1").fetchone()
+        return None if row is None else _moment(row[0])
+
+    def record_first_run(self, at: datetime) -> None:
+        """Record `at` as the first run, unless one is recorded already."""
+        self._conn.execute(
+            "INSERT INTO service_state (id, first_run_at) VALUES (1, ?) ON CONFLICT DO NOTHING",
+            (_utc(at),),
         )
 
     # Error notifications
