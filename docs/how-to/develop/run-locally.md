@@ -63,6 +63,20 @@ Each fetched file's pages go into their own folder under `out/`. Options and exi
 [CLI reference](../../reference/cli.md); the config keys are in the
 [configuration reference](../../reference/configuration.md).
 
+## Run the service
+
+`kita-service run` has no dry run: it sends to Telegram whenever the weekly check is due. Run it
+only with a test bot and chat, a test folder, and a state database of its own:
+
+```sh
+KITA_DB=dev.db KITA_RCLONE_REMOTE=myremote: KITA_RCLONE_PATH=test-folder \
+  TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=… uv run kita-service run
+uv run kita-service health                # in a second terminal
+```
+
+To make the check due right away, set `[schedule]` in your `config.toml` to a slot a few minutes
+ago. Stop the service with Ctrl+C.
+
 ## Build the container image
 
 ```sh

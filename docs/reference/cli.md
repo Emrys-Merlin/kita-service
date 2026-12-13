@@ -16,6 +16,55 @@ Without a command, `kita-service` prints its usage and exits with 2.
 
 ## Commands
 
+### `run`
+
+```sh
+kita-service run
+```
+
+The long-running service, and the container image's default command. It runs until it gets
+SIGTERM or SIGINT, then finishes what it is doing (a check in progress, a post halfway) and exits
+with 0.
+
+- Every [`schedule.tick`](configuration.md#schedule) it looks at the config, the
+  [state database](state-database.md) and the time, and runs the weekly folder check when it is
+  due: the same check as [`once`](#the-folder-check) without options, one post per new file,
+  oldest first. When, how often it is retried, and what happens when it is missed is described
+  in [Schedule](configuration.md#schedule). Its first tick is right after the start.
+- A failed check sends an [error message](#failures) and is retried; it never ends the service.
+  A completed check that posted nothing sends the ["nothing new" notice](configuration.md#notices).
+- It serves the [health endpoint](health-endpoint.md) on
+  [`KITA_HEALTH_PORT`](configuration.md#environment-variables) (8081; `0`: off). A port that
+  cannot be opened is logged as an error, and the service runs without the endpoint.
+- It logs to stdout: what it starts with (version and schedule), each check and its result,
+  and every error with its traceback. The lines that `once` prints (`Fetched …`, `Sent …`) are
+  logged at `INFO`.
+
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `KITA_RCLONE_REMOTE` are
+[required](configuration.md#environment-variables); missing, or with an invalid config, `run`
+exits with 2 at once.
+
+### `health`
+
+```sh
+kita-service health
+```
+
+Ask the running service whether it is healthy: `GET http://localhost:PORT/health`, with `PORT`
+from [`KITA_HEALTH_PORT`](configuration.md#environment-variables) and without any proxy from the
+environment. Needs no config file and no other variable. It prints
+
+```text
+up (HTTP 200, version 1.2.3)
+  warning: weekly check for 2026-W50 failed in step fetch; retrying
+```
+
+with a `  down: REASON` line per reason and a `  warning: …` line per warning
+([what they mean](health-endpoint.md)). Exit code 0 when the service is up; 1 when it is down,
+does not answer within 5 seconds, answers something that is not the health JSON, or
+`KITA_HEALTH_PORT` is `0` (`the health endpoint is off`). A container health check
+(`HealthCmd=kita-service health`) uses it.
+
 ### `once`
 
 ```sh
@@ -188,6 +237,9 @@ Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page h
 Stamp text (example values, page 1):
   KW 50/2026 Sommerfest
 Telegram: page images, then the PDF; bot and chat set
+Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
+Next scheduled check: 2026-12-20 18:00 CET
+Health endpoint: port 8081, path /health
 Log level: INFO
 Config OK: config.toml
 ```
@@ -208,19 +260,29 @@ When it is on, the line lists the stamp's settings (colours as `#rrggbbaa`), and
 `Stamp text` lines show [`stamp.text`](configuration.md#stamp) for page 1, with the message
 above as `caption` and the same example values.
 
+The `Schedule` line shows the [`[schedule]` settings](configuration.md#schedule), durations in
+hours, minutes and seconds; `Next scheduled check` is the next slot after now, in the config's
+timezone (a check that is due right now, within its catch-up window, is not shown). If
+`source.max_age_days` is shorter than one week plus `schedule.catch_up`, a line follows:
+
+```text
+Warning: source.max_age_days (8) is shorter than one week plus schedule.catch_up (9 days): a file can age out between two weekly checks
+```
+
+The exit code stays 0. `Health endpoint` is `off` when `KITA_HEALTH_PORT` is `0`.
+
 ### Coming later
 
-`run` (the long-running service) and `health` arrive with
-[#8](https://github.com/Emrys-Merlin/kita-service/issues/8), `ingest` (upload a local PDF to
-pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issues/11).
+`ingest` (upload a local PDF to pCloud and post it) arrives with
+[#11](https://github.com/Emrys-Merlin/kita-service/issues/11).
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. |
-| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), or a `--pdf` file that does not exist. |
+| 0 | Success; for `run`: stopped by SIGTERM or SIGINT; for `health`: the service is up. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. For `health`: the service is down, does not answer, or its endpoint is off. |
+| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), an invalid `KITA_HEALTH_PORT`, or a `--pdf` file that does not exist. |
 
 ## Bot commands
 

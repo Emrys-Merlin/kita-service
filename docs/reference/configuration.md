@@ -38,6 +38,11 @@ names the key (for example `render.dpii`).
 | `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
 | `errors.template` | `"⚠️ kita-service: {{ step }} failed — {{ error }}"` | a [template](templates.md), at most 4096 characters rendered | The message sent to the chat when a step fails, see [Errors](#errors). Empty: no error messages. |
 | `notices.nothing_new` | `"Diese Woche keine neue PDF gefunden."` | a [template](templates.md), at most 4096 characters rendered | The notice for a week without a new PDF, see [Notices](#notices). Empty: no notice. |
+| `schedule.weekday` | `"sunday"` | `"monday"` … `"sunday"` (any case) | The day of the weekly check, see [Schedule](#schedule). |
+| `schedule.time` | `"18:00"` | `"00:00"`–`"23:59"` | The time of the weekly check, in `timezone`. |
+| `schedule.catch_up` | `"48h"` | a [duration](#durations), more than 0 and less than 7 days | How long after the scheduled time a check that has not completed is still run. |
+| `schedule.retry_interval` | `"30m"` | a [duration](#durations), more than 0 | How long after a failed attempt the check is tried again. |
+| `schedule.tick` | `"60s"` | a [duration](#durations), 1s–1h | How often the service looks at what is due. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -134,13 +139,53 @@ own: `step`, the step that failed, and `error`, what went wrong. The default giv
 
 ### Notices
 
-`notices.nothing_new` is the text sent when the scheduled weekly check (the long-running service,
-[#8](https://github.com/Emrys-Merlin/kita-service/issues/8)) finds no new PDF. It is not
+`notices.nothing_new` is the text sent when the scheduled weekly check
+([`run`](cli.md#run), see [Schedule](#schedule)) finds no new PDF. It is not
 an error and does not use `errors.template`. It is sent at most once per ISO week, and only if
 nothing at all was posted in that week, also not with `/ingest`. `once` never sends it, it only
 prints `nothing new`. The template has the [time variables](templates.md#variables). An empty
 template turns the notice off. When it is sent is described in
 [The weekly run](../explanation/weekly-run.md).
+
+### Schedule
+
+[`kita-service run`](cli.md#run) does the weekly folder check (the same check as
+[`once`](cli.md#the-folder-check)) on its own:
+
+- **The slot.** Every ISO week has one slot: `schedule.weekday` at `schedule.time`, on the wall
+  clock of [`timezone`](#config-file). It stays at that wall-clock time across the daylight
+  saving switches. A time that does not exist on the day (skipped by the spring switch, for
+  example `02:30`) falls one hour later; one that exists twice (autumn) is the first one.
+- **Due.** The check of a week is due from its slot until `schedule.catch_up` after it, until it
+  has completed. If the service was not running at the slot, it runs the check as soon as it is
+  up again within that window. The window may reach into the next ISO week (the default: Sunday
+  18:00 until Tuesday 18:00); the check still belongs to the slot's week. Only the scheduled
+  check counts: a post made with `/ingest` or `once` that week does not complete it.
+- **Retry.** A check that fails sends an [error message](#errors), stays incomplete and is tried
+  again `schedule.retry_interval` after the failed attempt, as long as the window lasts. Files
+  posted before the failure are not sent again.
+- **Missed.** When the window ends without a completed check, one error message with the step
+  `schedule` is sent (for example `⚠️ kita-service: schedule failed — the weekly check for
+  2026-W50 did not complete before its catch-up window ended (2026-12-15 18:00 CET); …`), and
+  nothing more is done for that week. Files not posted stay new and are posted by the next
+  week's check, as long as they are still within `source.max_age_days`. This also happens on
+  the first start of a new installation outside a window: the previous week's check is reported
+  as missed once.
+- **Nothing new.** A completed check that posted nothing sends the ["nothing new"
+  notice](#notices), if nothing else was posted in the slot's week.
+- **Tick.** Every `schedule.tick` the service looks at the
+  [state database](state-database.md#weekly_checks) and the time and does what is due. A shorter
+  tick reacts faster after a start; nothing else depends on it.
+
+[`check-config`](cli.md#check-config) prints the next slot, and warns if
+`source.max_age_days` (when not 0) is shorter than one week plus `schedule.catch_up`: a file
+uploaded right after one check could then be too old for the next one.
+
+### Durations
+
+`schedule.catch_up`, `schedule.retry_interval` and `schedule.tick` are durations: whole numbers,
+each followed by a unit — `d` (days), `h` (hours), `m` (minutes), `s` (seconds) — written
+together without spaces: `"48h"`, `"30m"`, `"60s"`, `"1d12h"`, `"1h30m"`.
 
 Each later issue adds its own keys here.
 
@@ -153,7 +198,8 @@ Each later issue adds its own keys here.
 | `KITA_RCLONE_PATH` | empty | The base folder on the remote, for example `Kita/Plan`. Empty means the remote's root. Leading and trailing `/` are ignored. |
 | `KITA_DB` | `kita-service.db` in the working directory | Path of the [state database](state-database.md), an SQLite file. Created (with its tables) if missing; its folder must exist. `once --dry-run` only reads it. The container image sets it ([below](#environment-variables-set-by-the-container-image)). |
 | `KITA_WORK_DIR` | `kita-service/work` in the system temp folder | Where fetched PDFs are copied, and where `once` without `--dry-run` renders the pages (`KITA_WORK_DIR/pages/`). The container image sets it ([below](#environment-variables-set-by-the-container-image)). |
-| `TELEGRAM_BOT_TOKEN` | *(none)* | The bot's token from @BotFather (`123456:ABC…`). Required to send; `once --dry-run` and `check-config` work without it. Missing or malformed, it is a configuration error (exit code 2). It is never printed or logged. |
+| `KITA_HEALTH_PORT` | `8081` | The port of the [health endpoint](health-endpoint.md) of `run`, on all interfaces, and the port [`health`](cli.md#health) asks. `0` turns the endpoint off. Anything but a number 0–65535 is a configuration error (exit code 2). |
+| `TELEGRAM_BOT_TOKEN` | *(none)* | The bot's token from @BotFather (`123456:ABC…`). Required to send, and for `run`; `once --dry-run` and `check-config` work without it. Missing or malformed, it is a configuration error (exit code 2). It is never printed or logged. |
 | `TELEGRAM_CHAT_ID` | *(none)* | The chat the posts go to: a numeric chat ID (`123456789`, negative for groups) or `@channelname`. Required to send, like `TELEGRAM_BOT_TOKEN`. |
 
 ## Environment variables set by the container image

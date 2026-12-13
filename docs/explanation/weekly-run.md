@@ -2,8 +2,10 @@
 
 **Explanation** — background and reasons, not steps.
 
-One run turns every new PDF in the pCloud folder into one Telegram post each. The steps below are
-the plan the MVP issues implement; each step links to its reference page once it exists.
+One run turns every new PDF in the pCloud folder into one Telegram post each. The service
+([`kita-service run`](../reference/cli.md#run)) does it once a week on its own, as the **weekly
+check** ([when](#when-the-weekly-check-runs)); `kita-service once` does the same run by hand. The
+steps below link to their reference pages.
 
 ```mermaid
 flowchart TD
@@ -72,6 +74,56 @@ flowchart TD
 
 `--dry-run` runs steps 1–4 and writes the images, the message and the plan of step 5 to a local
 folder instead of sending them ([CLI reference](../reference/cli.md#once)).
+
+## When the weekly check runs
+
+The service does not sleep until the scheduled moment. It wakes up every tick (a minute by
+default) and asks one question: given the config, the state database and the time, is the
+weekly check due? This makes a restart, a host that was off, or a failed attempt all the same
+case — the next tick simply sees what has not happened yet.
+
+```mermaid
+flowchart TD
+  tick[Tick] --> slot[The latest slot: schedule.weekday<br>at schedule.time, at or before now]
+  slot --> done{Check of the slot's week<br>completed?}
+  done -- yes --> wait[Wait for the next slot]
+  done -- no --> window{Within the<br>catch-up window?}
+  window -- no --> reported{Already reported<br>as missed?}
+  reported -- yes --> wait
+  reported -- no --> missed[One error message: schedule failed]
+  window -- yes --> retry{Failed less than<br>retry_interval ago?}
+  retry -- yes --> later[Wait]
+  retry -- no --> run[Run the check: steps 1–7 above]
+```
+
+- **The slot** is the configured weekday and time in the configured timezone — by default
+  Sunday at 18:00, so the posts are ready to forward on Sunday evening. It is a wall-clock time:
+  it stays at 18:00 when the clocks change.
+- **Catch-up.** A check that has not completed is still run up to `catch_up` (48 hours) after the
+  slot. So a host that was off over the weekend still posts on Monday morning, but a PDF is not
+  posted days late out of the blue. The window can reach into the next ISO week; the check still
+  belongs to the slot's week, and that is the week its record and its "nothing new" notice are
+  about.
+- **What counts.** Only the weekly check's own record completes the week. A PDF ingested earlier
+  in the week does not: a file someone put into the folder by hand would otherwise wait a whole
+  week. The ingested file itself is not posted twice — the check recognises its content.
+- **Retries.** A failed check sends its error message (once per week and error), stays
+  incomplete and is tried again `retry_interval` (30 minutes) after the attempt, until it
+  succeeds or the window ends. Every post that went out before the failure is recorded, so the
+  retry continues instead of starting over.
+- **Missed.** When the window ends without a completed check, the operator gets one error
+  message (step `schedule`), and the service stops trying for that week. Nothing is lost: the
+  files that were not posted are still new, and the next week's check posts them, provided they
+  are still within `source.max_age_days` — which is why `check-config` warns when that limit is
+  shorter than one week plus the catch-up window. A brand-new installation started outside a
+  window reports the previous week as missed once, for the same reason.
+- **Nothing new.** A check that completes without posting anything sends the "nothing new"
+  notice, unless something else (an `/ingest`) was posted in the slot's week.
+
+The exact rules are in [Schedule](../reference/configuration.md#schedule). The service also
+reports its own state on a [health endpoint](../reference/health-endpoint.md), so `podman
+auto-update` can roll back an image that starts but does not tick. A failed weekly check does
+not make it unhealthy: an rclone hiccup is not a reason to roll back.
 
 ## Ingest: the same run, started from the phone
 
