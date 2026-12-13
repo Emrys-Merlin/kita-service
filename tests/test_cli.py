@@ -239,3 +239,82 @@ def test_utc_clock_ok(workdir: Path) -> None:
     source.add("a.pdf", datetime(2026, 12, 14, 12, tzinfo=UTC))
     clock = FixedClock(datetime(2026, 12, 14, 13, tzinfo=UTC))
     assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, clock) == 0
+
+
+def test_dry_run_writes_message(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, FakeRenderer(2), None, CLOCK) == 0
+    assert (workdir / "out" / "message.txt").read_text() == "KW 51/2026\n"
+    assert "Message (out/message.txt):\n  KW 51/2026\n" in capsys.readouterr().out
+
+
+def test_dry_run_message_variables(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text(
+        '[message]\ntemplate = """\n{{ file_name }}: {{ pages }} Seiten\nStand {{ date }}\n"""\n'
+    )
+    clock = FixedClock(datetime(2026, 12, 13, 23, 30, tzinfo=UTC))
+    assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, FakeRenderer(3), None, clock) == 0
+    message = "in: 3 Seiten\nStand 14.12.2026"
+    assert (workdir / "out" / "message.txt").read_text() == message + "\n"
+    assert "  in: 3 Seiten\n  Stand 14.12.2026\n" in capsys.readouterr().out
+
+
+def test_dry_run_message_per_remote_file(workdir: Path) -> None:
+    (workdir / "config.toml").write_text('[message]\ntemplate = "{{ file_name }}"\n')
+    source = FakeSource()
+    source.add("Plan KW50.pdf", NOW - timedelta(days=2))
+    source.add("Menü.pdf", NOW - timedelta(days=1))
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    assert (workdir / "out" / "Plan KW50" / "message.txt").read_text() == "Plan KW50\n"
+    assert (workdir / "out" / "Menü" / "message.txt").read_text() == "Menü\n"
+
+
+def test_dry_run_message_too_long(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Passes the load-time check (4 example pages), too long for a 6-page PDF.
+    (workdir / "config.toml").write_text(
+        """[message]\ntemplate = "{% if pages > 5 %}{{ 'x' * 1100 }}{% endif %}"\n"""
+    )
+    (workdir / "out").mkdir()
+    (workdir / "out" / "message.txt").write_text("stale")
+    args = ["once", "--dry-run", "--pdf", "in.pdf"]
+    assert main(args, {}, FakeRenderer(6), None, CLOCK) == 1
+    assert "message.template: the text is 1100 characters long" in capsys.readouterr().err
+    assert not (workdir / "out" / "message.txt").exists()
+
+
+def test_check_config_message_preview(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    assert "Message (example values):\n  KW 51/2026 Sommerfest\n" in capsys.readouterr().out
+
+
+def test_check_config_message_preview_now(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (workdir / "config.toml").write_text(
+        '[message]\ntemplate = "{{ date }} {{ file_name }} {{ pages }}"\n'
+    )
+    clock = FixedClock(datetime(2027, 1, 1, 9, tzinfo=UTC))
+    assert main(["check-config"], {}, None, None, clock) == 0
+    assert "  01.01.2027 Wochenplan KW51 4\n" in capsys.readouterr().out
+
+
+def test_check_config_empty_message(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text('[message]\ntemplate = ""\n')
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    assert "Message (example values):\n  (empty)\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("template", "match"),
+    [
+        ("{{ date ", "message.template: template syntax error on line 1"),
+        ("{{ datum }}", "message.template: unknown template variable(s) datum"),
+        ("{{ note * 200 }}", "message.template: the text is 2000 characters long"),
+    ],
+)
+def test_bad_message_template_exit_2(
+    workdir: Path, template: str, match: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (workdir / "config.toml").write_text(f"[message]\ntemplate = {template!r}\n")
+    for args in (["check-config"], ["once", "--dry-run", "--pdf", "in.pdf"]):
+        assert main(args, {}, FakeRenderer(1), None, CLOCK) == 2
+        assert match in capsys.readouterr().err

@@ -12,10 +12,15 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-
-class ConfigError(ValueError):
-    """The config file or the environment is invalid."""
-
+from kita_service.errors import ConfigError
+from kita_service.templates import (
+    MESSAGE_VARIABLES,
+    Template,
+    TemplateRenderError,
+    check_caption,
+    compile_template,
+    example_values,
+)
 
 DEFAULT_CONFIG_PATH = "config.toml"
 DEFAULT_TIMEZONE = "Europe/Berlin"
@@ -23,6 +28,7 @@ DEFAULT_LOG_LEVEL = "INFO"
 DPI_RANGE = (72, 300)
 JPEG_QUALITY_RANGE = (1, 100)
 MAX_AGE_DAYS_RANGE = (0, 3650)
+DEFAULT_MESSAGE_TEMPLATE = "KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"
 
 
 @dataclass(frozen=True)
@@ -41,6 +47,17 @@ class SourceConfig:
     max_age_days: int = 14
 
 
+def _default_message_template() -> Template:
+    return compile_template(DEFAULT_MESSAGE_TEMPLATE, MESSAGE_VARIABLES, "message.template")
+
+
+@dataclass(frozen=True)
+class MessageConfig:
+    """The text of the post: the caption of the first page image."""
+
+    template: Template = field(default_factory=_default_message_template)
+
+
 @dataclass(frozen=True)
 class Config:
     """The whole config file."""
@@ -48,6 +65,7 @@ class Config:
     timezone: ZoneInfo = field(default_factory=lambda: ZoneInfo(DEFAULT_TIMEZONE))
     render: RenderConfig = field(default_factory=RenderConfig)
     source: SourceConfig = field(default_factory=SourceConfig)
+    message: MessageConfig = field(default_factory=MessageConfig)
 
 
 @dataclass(frozen=True)
@@ -83,11 +101,13 @@ def load_config(path: Path) -> Config:
 
 def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate the parsed TOML `data`; missing keys take their defaults."""
-    _reject_unknown(data, {"timezone", "render", "source"}, "config")
+    _reject_unknown(data, {"timezone", "render", "source", "message"}, "config")
+    timezone = _timezone(data.get("timezone", DEFAULT_TIMEZONE))
     return Config(
-        timezone=_timezone(data.get("timezone", DEFAULT_TIMEZONE)),
+        timezone=timezone,
         render=_render(_table(data.get("render"), "render")),
         source=_source(_table(data.get("source"), "source")),
+        message=_message(_table(data.get("message"), "message"), timezone),
     )
 
 
@@ -129,6 +149,21 @@ def _source(table: Mapping[str, Any]) -> SourceConfig:
             *MAX_AGE_DAYS_RANGE,
         ),
     )
+
+
+def _message(table: Mapping[str, Any], timezone: ZoneInfo) -> MessageConfig:
+    _reject_unknown(table, {"template"}, "message")
+    where = "message.template"
+    template = compile_template(
+        table.get("template", DEFAULT_MESSAGE_TEMPLATE), MESSAGE_VARIABLES, where
+    )
+    # Render once with example values, so a template that fails or is already too long for a
+    # Telegram caption is a config error now, not a failed run later.
+    try:
+        check_caption(template.render(example_values(timezone)), where)
+    except TemplateRenderError as e:
+        raise ConfigError(f"{e} (with example values)") from e
+    return MessageConfig(template=template)
 
 
 def _int_in_range(raw: object, where: str, low: int, high: int) -> int:
@@ -187,6 +222,7 @@ def work_dir(environ: Mapping[str, str]) -> Path:
 __all__ = [
     "Config",
     "ConfigError",
+    "MessageConfig",
     "RcloneLocation",
     "RenderConfig",
     "SourceConfig",

@@ -18,3 +18,10 @@ pattern = "*.pdf"
 # post years of PDFs. Keep it above one week plus a catch-up delay, or a file uploaded just after
 # one weekly check is too old by the next. 0 means no limit.
 max_age_days = 14
+
+[message]
+# The post's text: the caption of the first page image, sent as plain text, at most 1024
+# characters. A Jinja2 template; the variables are listed in the docs (reference/templates.md).
+# A multi-line TOML string ("""…""") gives a multi-line message. `note` is the optional text
+# given with `/ingest <text>` or `kita-service ingest --note TEXT`, empty otherwise.
+template = "KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"
