@@ -33,11 +33,14 @@ with 0.
   in [Schedule](configuration.md#schedule). Its first tick is right after the start.
 - A failed check sends an [error message](#failures) and is retried; it never ends the service.
   A completed check that posted nothing sends the ["nothing new" notice](configuration.md#notices).
+- Next to the loop, the bot reads the chat for [commands](#bot-commands) (`/ingest`, `/help`),
+  unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest` and the weekly check never
+  run at the same time: one waits for the other.
 - It serves the [health endpoint](health-endpoint.md) on
   [`KITA_HEALTH_PORT`](configuration.md#environment-variables) (8081; `0`: off). A port that
   cannot be opened is logged as an error, and the service runs without the endpoint.
 - It logs to stdout: what it starts with (version and schedule), each check and its result,
-  and every error with its traceback. The lines that `once` prints (`Fetched …`, `Sent …`) are
+  each command it handles, and every error with its traceback. The lines that `once` prints (`Fetched …`, `Sent …`) are
   logged at `INFO`.
 
 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `KITA_RCLONE_REMOTE` are
@@ -225,8 +228,7 @@ kita-service ingest --pdf PATH [--note TEXT] [--force] [--dry-run] [--out DIR]
 ```
 
 Ingest a local PDF: upload it to the base folder on the remote and send its post right away. It
-is what `/ingest` in the chat does with a PDF sent to the bot
-([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)); why it exists is in
+is what [`/ingest`](#ingest-command) in the chat does with a PDF sent to the bot; why it exists is in
 [Decisions](../explanation/decisions.md#ingesting-a-pdf-from-the-phone).
 
 | Option | Effect |
@@ -295,6 +297,7 @@ Stamp text (example values, page 1):
 Telegram: page images, then the PDF; bot and chat set
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
+Bot: on in run: /ingest, /help; long polling with timeout 50s
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
 Log level: INFO
@@ -334,7 +337,9 @@ timezone (a check that is due right now, within its catch-up window, is not show
 Warning: source.max_age_days (8) is shorter than one week plus schedule.catch_up (9 days): a file can age out between two weekly checks
 ```
 
-The exit code stays 0. `Health endpoint` is `off` when `KITA_HEALTH_PORT` is `0`.
+The exit code stays 0. The `Bot` line is `Bot: off (run reads no commands)` while
+[`bot.enabled`](configuration.md#bot) is `false`. `Health endpoint` is `off` when
+`KITA_HEALTH_PORT` is `0`.
 
 ## Exit codes
 
@@ -346,6 +351,66 @@ The exit code stays 0. `Health endpoint` is `off` when `KITA_HEALTH_PORT` is `0`
 
 ## Bot commands
 
-!!! note "Not written yet"
-    `/ingest` — sent as the caption of a PDF in the operator's chat — arrives with
-    [#12](https://github.com/Emrys-Merlin/kita-service/issues/12).
+While [`run`](#run) runs, the bot reads the chat for commands (unless
+[`bot.enabled`](configuration.md#bot) is `false`). How to use them from a phone:
+[Ingest a PDF from the phone](../how-to/operate/ingest-from-phone.md).
+
+- **Only the configured chat.** The bot acts only on messages in
+  [`TELEGRAM_CHAT_ID`](configuration.md#environment-variables), which must be a numeric chat id.
+  A message from any other chat gets no answer; it is logged at `INFO` with its chat id, without
+  its text, and not recorded.
+- **Commands.** A command is a message, or the caption of a file, that starts with it:
+  `/ingest`, or `/ingest@BOTNAME` (the form Telegram's command menu sends), in any upper/lower
+  case. Anything else — other text, an unknown command — gets no answer.
+- **Answers.** Every answer is a reply to the command, with a text from
+  [`[bot]`](configuration.md#bot) (German by default). An empty text sends nothing.
+- **Command menu.** At the start, `run` sets the bot's command menu (`setMyCommands`) to
+  `/ingest` and `/help`. If that fails, it is logged and the commands work anyway.
+- **Exactly once.** Every handled message is recorded in the
+  [state database](state-database.md#telegram_updates), and Telegram is told to forget it; a
+  restart continues after the last one.
+
+| Command | Effect |
+|---|---|
+| `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post, see [below](#ingest-command). |
+| `/help`, `/start` | Answer with the usage text [`bot.help`](configuration.md#bot). |
+
+### `/ingest` {#ingest-command}
+
+```text
+/ingest [force] [NOTE]
+```
+
+The same as [`kita-service ingest`](#ingest) for a PDF in the chat. Send the PDF as a file
+(a *document*, not a photo) with `/ingest` as its caption, or answer a message with a PDF in the
+chat with `/ingest`.
+
+| Argument | Effect |
+|---|---|
+| `force` | As the first word (any upper/lower case): upload and post again, even if this PDF was already sent, like `ingest --force`. |
+| `NOTE` | The rest of the text: the template variable [`note`](templates.md#variables), like `ingest --note`. With the default [`message.template`](configuration.md#message), `/ingest Sommerfest` gives the message `KW 51/2026 Sommerfest`. |
+
+So `/ingest Sommerfest` has a note, `/ingest force` forces without one, and
+`/ingest force Sommerfest` does both. A first word `force` is never part of the note.
+
+The bot
+
+1. checks the file: no file, or one that is not a PDF (by its MIME type `application/pdf` or a
+   name ending in `.pdf`) → answer [`bot.not_a_pdf`](configuration.md#bot), nothing else. A file
+   over 20 MB (Telegram's size, `file_size`), the most a bot may download → answer
+   [`bot.too_large`](configuration.md#bot), nothing else;
+2. answers [`bot.received`](configuration.md#bot) (default `PDF erhalten, wird hochgeladen …`);
+3. downloads the PDF to `KITA_WORK_DIR/telegram/UPDATE_ID/`, under the name it was sent with
+   (folders and control characters removed); that name is the `original_name` of
+   [`ingest.name`](configuration.md#ingest). The folder is deleted afterwards;
+4. runs the steps of [`kita-service ingest`](#ingest): already sent? upload, post. The post (page
+   album, message, PDF) goes to the chat as usual, not as a reply.
+
+If the PDF was already sent, the bot answers [`bot.already_sent`](configuration.md#bot)
+instead of posting (default `Diese PDF wurde schon am 14.12.2026 gesendet. Mit /ingest force
+schicke ich sie noch einmal.`, with the date of that post).
+
+A failure is answered with the [error message](configuration.md#errors), as a reply, even if
+the same error was sent before: the step `upload` for the download and everything up to the
+upload, otherwise the step of the post. The update still counts as handled; send the PDF again
+to retry, which resumes a post that stopped halfway and does not upload the file a second time.

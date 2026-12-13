@@ -48,8 +48,13 @@ An error message reads `⚠️ kita-service: STEP failed — ERROR` (with the de
 
 ### `upload`
 
-Ingesting a PDF failed before its post: reading the file, choosing its
+Ingesting a PDF failed before its post: downloading it from the chat (for
+[`/ingest`](../../reference/cli.md#ingest-command)), reading the file, choosing its
 [name in the base folder](../../reference/configuration.md#ingest) or uploading it.
+
+- `telegram getFile failed …` or `telegram download failed …`: the bot could not download the
+  PDF from Telegram. `file is too big`: Telegram lets a bot download at most 20 MB; put the file
+  into the base folder another way. Otherwise send it again.
 
 - `rclone not found` or `rclone failed with exit code N: …`: as for [`fetch`](#fetch) below; to
   try by hand, `rclone lsjson REMOTE:PATH` and `rclone copyto FILE REMOTE:PATH/NAME`. rclone
@@ -146,3 +151,25 @@ reach you either: it is only logged (`could not send the error message`). A stat
 cannot be opened at all (`state database …`, `database schema version N is newer than
 supported`) is not sent either, because kita-service cannot tell whether it reported it before;
 it is only printed (exit code 1). Check the log when an expected post does not arrive.
+
+## The bot does not answer
+
+`/ingest` or `/help` gets no answer at all:
+
+1. Check that [`kita-service run`](../../reference/cli.md#run) is running and that
+   [`bot.enabled`](../../reference/configuration.md#bot) is not `false`
+   (`kita-service check-config` shows `Bot: on …`).
+2. Check that you write from the chat in `TELEGRAM_CHAT_ID`, and that it is a numeric chat id:
+   the bot answers nobody else. Its log has a line
+   `ignoring update N from chat CHAT_ID: not TELEGRAM_CHAT_ID` for each message from another
+   chat; compare that id with `TELEGRAM_CHAT_ID`.
+3. Check that the message starts with the command: as the caption of the PDF, or as a reply to
+   it. Other text gets no answer on purpose.
+4. Look at the log and the [health endpoint](../../reference/health-endpoint.md)
+   (`kita-service health`) for `polling Telegram failed: …` or a `Telegram poll` reason:
+    - `401 Unauthorized`: the bot token is wrong; check `TELEGRAM_BOT_TOKEN`.
+    - `409 Conflict: terminated by other getUpdates request`: another program (a second
+      kita-service with the same token, for example) reads the bot's messages. Stop it.
+    - `409 Conflict: can't use getUpdates method while webhook is active`: the bot has a
+      webhook; remove it (the Bot API's `deleteWebhook`), kita-service only polls.
+    - `request failed: …`: no connection to Telegram; the bot retries on its own.

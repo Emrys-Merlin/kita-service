@@ -136,7 +136,7 @@ different start:
 flowchart TD
   poll[Poll Telegram for new messages] --> who{From the configured chat?}
   who -- no --> ignore[Ignore, no answer]
-  who -- yes --> dl[Download the PDF from Telegram]
+  who -- yes --> dl[Answer: received;<br>download the PDF from Telegram]
   dl --> seen{Already sent?<br>source hash in state}
   seen -- yes --> told[Answer: already sent on …]
   seen -- no --> up[Upload it to the pCloud base folder with rclone,<br>as 2026-KW50_name.pdf]

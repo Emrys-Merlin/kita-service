@@ -83,6 +83,7 @@ nav:
   - How-to guides:
       - how-to/index.md
       - Operate:
+          - Ingest a PDF from the phone: how-to/operate/ingest-from-phone.md
           - Troubleshoot: how-to/operate/troubleshoot.md
       - Develop:
           - Run locally: how-to/develop/run-locally.md
