@@ -202,3 +202,28 @@ def test_telegram_settings_invalid(env: dict[str, str], message: str) -> None:
         telegram_settings(env)
     assert TOKEN not in str(e.value)
     assert "abc/def" not in str(e.value)
+
+
+def test_message_template_multiline() -> None:
+    config = parse_config({"message": {"template": "KW {{ iso_week }}\n{{ file_name }}\n"}})
+    assert config.message.template.source == "KW {{ iso_week }}\n{{ file_name }}\n"
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        ({"message": {"template": "{{ date "}}, r"message\.template: template syntax error"),
+        ({"message": {"template": "{{ foo }}"}}, r"message\.template: unknown template variable"),
+        ({"message": {"template": "x" * 1025}}, r"message\.template: the text is 1025"),
+        (
+            {"message": {"template": "{% for _ in range(110) %}{{ note }}{% endfor %}"}},
+            r"message\.template: the text is 1100 characters.*example values",
+        ),
+        ({"message": {"template": "{{ now.__class__ }}"}}, r"message\.template: .*SecurityError"),
+        ({"message": {"text": "x"}}, r"message\.text"),
+        ({"message": "x"}, r"message: must be a table"),
+    ],
+)
+def test_message_template_errors(data: dict, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config(data)

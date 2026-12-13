@@ -11,11 +11,10 @@ from enum import StrEnum
 from pathlib import Path
 
 from kita_service.telegram import TelegramClient
+from kita_service.templates import CAPTION_LIMIT, caption_length
 
 ALBUM_MAX = 10
 """Telegram's media groups hold 2-10 items."""
-CAPTION_MAX = 1024
-"""Characters in a caption, counted in UTF-16 code units like Telegram does."""
 PHOTO_MAX_BYTES = 10_000_000
 PHOTO_MAX_SIDES = 10_000
 """Width plus height of a photo, in pixels."""
@@ -108,9 +107,10 @@ def check_post(steps: Sequence[Step]) -> None:
     """Raise `PostError` if a message breaks one of Telegram's limits. Sends and changes nothing."""
     problems = []
     for step in steps:
-        if step.caption and _utf16_len(step.caption) > CAPTION_MAX:
+        if step.caption and caption_length(step.caption) > CAPTION_LIMIT:
             problems.append(
-                f"caption is {_utf16_len(step.caption)} characters, Telegram allows {CAPTION_MAX}"
+                f"caption is {caption_length(step.caption)} characters, "
+                f"Telegram allows {CAPTION_LIMIT}"
             )
         for path in step.files:
             problems.extend(_file_problems(step.kind, path))
@@ -130,10 +130,6 @@ def send_post(client: TelegramClient, chat_id: str, steps: Sequence[Step]) -> li
             case Kind.DOCUMENT:
                 ids.append(client.send_document(chat_id, step.files[0], step.caption))
     return ids
-
-
-def _utf16_len(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
 
 
 def _file_problems(kind: Kind, path: Path) -> list[str]:
@@ -206,7 +202,6 @@ def jpeg_size(data: bytes) -> tuple[int, int]:
 
 __all__ = [
     "ALBUM_MAX",
-    "CAPTION_MAX",
     "DOCUMENT_MAX_BYTES",
     "PHOTO_MAX_BYTES",
     "PHOTO_MAX_RATIO",

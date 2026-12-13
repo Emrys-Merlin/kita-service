@@ -35,7 +35,7 @@ flowchart TD
 3. **Stamp.** Optionally, a short text — such as the date or the week — is drawn onto the first
    page or every page. The text is a template; the stamp can be switched off.
 4. **Message.** The post's text is rendered from a template with values such as the date, the
-   ISO week and the file name.
+   ISO week and the file name ([templates](../reference/templates.md)).
 5. **Send.** The images go out as Telegram albums of at most ten, with the message as the
    caption of the first image; the original PDF follows as a document (switchable). More than ten
    pages are split into albums of near-equal size, so no album is a lone photo; a one-page PDF is

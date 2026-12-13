@@ -25,6 +25,7 @@ names the key (for example `render.dpii`).
 | `render.jpeg_quality` | `90` | 1–100 | JPEG quality of the rendered pages. |
 | `source.pattern` | `"*.pdf"` | non-empty glob, no `/` | Which file names in the remote folder a run considers. Matched against the name only, ignoring upper/lower case. |
 | `source.max_age_days` | `14` | 0–3650 | Ignore files modified more than this many days ago. `0` means no limit. |
+| `message.template` | `"KW {{ iso_week }}/{{ iso_year }}{% if note %} {{ note }}{% endif %}"` | a [template](templates.md), at most 1024 characters rendered | The post's text, see [Message](#message). |
 | `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
@@ -46,6 +47,16 @@ was already posted is never posted again.
 Which candidates are new, that is not posted by an earlier run, is decided by the state database
 ([#6](https://github.com/Emrys-Merlin/kita-service/issues/6)); until then a dry run handles every
 candidate.
+
+### Message
+
+`message.template` is the text of the post: the caption of the first page image, sent as plain
+text. It is a [Jinja2 template](templates.md) with all the
+[shared variables](templates.md#variables), checked when the config loads; the rendered text may
+have at most 1024 characters ([length limit](templates.md#length-limit)). It may be a multi-line
+TOML string (`"""…"""`). An empty text means a post without a caption.
+
+The default gives `KW 51/2026`, or `KW 51/2026 Sommerfest` when the note is `Sommerfest`.
 
 Each later issue adds its own keys here.
 
