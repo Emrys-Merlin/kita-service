@@ -1,0 +1,141 @@
+# State database
+
+**Reference** — exact facts to look up.
+
+The SQLite file at `KITA_DB` (see [Configuration](configuration.md#environment-variables); the
+container image uses `/data/kita-service.db`) records what kita-service has seen and sent, so a
+retry, a restart or a catch-up run never sends the same PDF twice and a post that failed halfway
+continues where it stopped. Code: `src/kita_service/store.py`. How the folder check uses it:
+[`once`](cli.md#once) and [The weekly run](../explanation/weekly-run.md).
+
+!!! warning "Read, don't write"
+    Opening the file with `sqlite3` to look is safe. Changing rows by hand is not supported:
+    stop kita-service and copy the file first. To send a file again, use
+    [`once --force`](cli.md#once) instead of deleting rows.
+
+`once --dry-run` reads the database but never writes it, and does not create it if it is
+missing.
+
+## Conventions
+
+| What | Stored as |
+|---|---|
+| Moment | `TEXT`, ISO 8601 in UTC (`2026-12-14T17:00:00+00:00`), so text order is time order. |
+| ISO week | Two `INTEGER` columns, `iso_year` and `iso_week` (`2026`, `51`): the ISO calendar week in the config's [`timezone`](configuration.md#config-file). |
+| SHA-256 | `TEXT`, 64 lowercase hex digits, of the PDF's bytes. It is the identity of a PDF. |
+| Boolean | `INTEGER`, `0` or `1`. |
+| Enumerations | `TEXT`, one of the values listed with the column. |
+
+Foreign keys are on (`PRAGMA foreign_keys = ON`): `messages.post_id` and `seen_files.post_id`
+refer to `posts.id`.
+
+## Schema version
+
+The schema version is `PRAGMA user_version`; the current one is **1**. Every command that opens
+the database applies the migrations from the stored version up to its own, each in one
+transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
+appended, never changed.
+
+A database whose version is newer than the code supports is refused with
+`database schema version N is newer than supported (M)` (exit code 1). This is what stops an
+older image after a rollback past a schema change.
+
+| Version | Change |
+|---|---|
+| 1 | `posts`, `messages`, `seen_files`, `weekly_checks` |
+
+## Tables
+
+### `posts`
+
+One row per post of a PDF: its page album(s), message and the PDF. A post belongs to the PDF's
+SHA-256, not to a week, so several posts in one ISO week are normal. Key: `id`.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | no | Row ID. |
+| `sha256` | `TEXT` | no | SHA-256 of the PDF. |
+| `file_name` | `TEXT` | no | The PDF's file name, as it was posted (`Plan KW51.pdf`). |
+| `source` | `TEXT` | no | What started the post, see below. |
+| `iso_year` | `INTEGER` | no | ISO year of the week the post was started in. |
+| `iso_week` | `INTEGER` | no | ISO week the post was started in. Informational and for "was anything posted this week?"; not a key. |
+| `started_at` | `TEXT` | no | Moment the post was started, right before its first message. |
+| `completed_at` | `TEXT` | yes | Moment its last message was sent; empty while the post is incomplete. |
+| `forced` | `INTEGER` | no | `1` if it was sent with `--force`. |
+
+`source` values:
+
+| Value | Post |
+|---|---|
+| `check` | Made by the folder check, or by `once --pdf`. |
+| `ingest` | A PDF the operator sent in with `/ingest` (arrives with [#11](https://github.com/Emrys-Merlin/kita-service/issues/11)). |
+
+A PDF with a completed post is not posted again, whatever its source and file name, unless
+`--force` is given; each forced send is a new row. A post without `completed_at` is resumed by
+the next attempt to post the same PDF: only the steps not in [`messages`](#messages) yet are sent.
+
+### `messages`
+
+Every sent step of a post, recorded right after Telegram confirmed it. Key: (`post_id`, `step`).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `post_id` | `INTEGER` | no | The post (`posts.id`). |
+| `step` | `TEXT` | no | Which message of the post, see below. |
+| `message_ids` | `TEXT` | no | Telegram's message ID(s), as a JSON array (`[101, 102, 103]`; one per photo of an album). |
+| `sent_at` | `TEXT` | no | Moment Telegram confirmed it. |
+
+`step` values, in the order a post sends them:
+
+| Value | Message |
+|---|---|
+| `photo` | The page image of a one-page PDF. |
+| `album:1`, `album:2`, … | The page albums of a longer PDF, numbered from 1. |
+| `document` | The PDF itself, if [`telegram.send_pdf`](configuration.md#config-file) is on. |
+
+The caption goes only on the first of them, so a resumed post never repeats it.
+
+### `seen_files`
+
+Every remote file the folder check fetched and dealt with. A file seen before is not fetched
+again. Key: (`path`, `size`, `mod_time`): the listing entry. A file replaced in place (same path,
+other size or modification time) is a new entry and therefore unseen.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `path` | `TEXT` | no | Path relative to the base folder (`KITA_RCLONE_PATH`). |
+| `size` | `INTEGER` | no | Size in bytes, as listed. |
+| `mod_time` | `TEXT` | no | Modification time, as listed (a moment). |
+| `first_seen_at` | `TEXT` | no | Moment it was first recorded. |
+| `sha256` | `TEXT` | no | SHA-256 of the fetched file. |
+| `outcome` | `TEXT` | no | What became of it, see below. |
+| `post_id` | `INTEGER` | yes | The post it was posted as, or the earlier post it was skipped for. |
+
+`outcome` values (more may be added later):
+
+| Value | Meaning |
+|---|---|
+| `posted` | The check posted it (also with `--force`). |
+| `skipped` | Not posted: a completed post with the same SHA-256 already existed, for example from `/ingest` or the same content under another name. |
+
+A file is recorded only once its post is complete (or it was skipped): a file whose post failed
+stays unseen, so the next check fetches it again and resumes the post. Files outside the
+[file selection](configuration.md#file-selection), such as ones older than
+`source.max_age_days`, are never recorded. `once --pdf` records no seen file.
+
+### `weekly_checks`
+
+The scheduled weekly folder check, one row per ISO week, so it and the "nothing new" notice
+happen at most once per week. Key: (`iso_year`, `iso_week`). Written by the schedule
+([#8](https://github.com/Emrys-Merlin/kita-service/issues/8)) and the notice
+([#7](https://github.com/Emrys-Merlin/kita-service/issues/7)); `once` does not write it.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `iso_year` | `INTEGER` | no | ISO year. |
+| `iso_week` | `INTEGER` | no | ISO week. |
+| `last_attempt_at` | `TEXT` | yes | Moment the check for the week was last started. |
+| `completed_at` | `TEXT` | yes | Moment it completed; empty while it has not. |
+| `posted` | `INTEGER` | yes | How many files the completed check posted. |
+| `notice_sent_at` | `TEXT` | yes | Moment the "nothing new" notice for the week was sent; empty if not. |
+| `notice_message_id` | `INTEGER` | yes | Telegram's message ID of that notice. |

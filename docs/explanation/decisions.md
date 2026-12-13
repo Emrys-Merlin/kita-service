@@ -93,8 +93,13 @@ folder gets its own post**, oldest first.
 - **A quiet week is visible.** If a week brings no new file and nothing was ingested, the bot
   sends one short notice instead of staying silent, so the operator knows the check ran.
 
-The file's identity is the SHA-256 of the fetched bytes, not a hash from the remote, so it does
-not depend on which hashes a storage backend supports.
+"New" means not seen by an earlier check: kita-service remembers every listing entry it dealt
+with (path, size and modification time), so a seen file is not even fetched again, while a file
+replaced in place counts as new. What is never posted twice, though, is the content: a post
+belongs to the file's SHA-256, not to a week or a name. That is what lets an ingested file, or
+the same PDF uploaded twice under different names, be recognised and skipped. The SHA-256 is
+computed from the fetched bytes, not taken from the remote, so it does not depend on which
+hashes a storage backend supports.
 
 ## A long-running service with a reconcile loop
 

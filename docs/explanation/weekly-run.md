@@ -8,7 +8,7 @@ the plan the MVP issues implement; each step links to its reference page once it
 ```mermaid
 flowchart TD
   due{Due? config + state + now} -- no --> wait[Wait for the next tick]
-  due -- yes --> fetch[1. Fetch every new PDF with rclone]
+  due -- yes --> fetch[1. List the folder, fetch every<br>unseen PDF with rclone]
   fetch --> any{Any new file?}
   any -- no --> ingested{Something ingested<br>this week?}
   ingested -- yes --> done[Nothing to do]
@@ -25,12 +25,15 @@ flowchart TD
   send -. failure .-> error
 ```
 
-1. **Fetch.** rclone lists the configured folder and copies every new file into a work folder:
-   files whose name matches a pattern, modified within an age limit and not seen by an earlier
-   run ([file selection](../reference/configuration.md#file-selection)). Each file becomes its own
-   post, oldest first; a file whose SHA-256 was already posted — an ingested one, for example — is
-   skipped. If there is no new file and nothing was ingested this week, the operator gets one short
-   notice ("Diese Woche keine neue PDF gefunden.", a template).
+1. **Fetch.** rclone lists the configured folder and copies every new file into a work folder.
+   "New" means two things: the file matches the name pattern and was modified within the age
+   limit ([file selection](../reference/configuration.md#file-selection)), and no earlier check
+   has seen it — the same path with the same size and modification time. Old files in an archive
+   are never candidates, so a first run does not flood the chat; a file that was replaced in place
+   is new again. Each new file becomes its own post, oldest first, so two PDFs in one week give two
+   posts. A file whose SHA-256 was already posted — an ingested one, or the same content under
+   another name — is skipped. If there is no new file and nothing was ingested this week, the
+   operator gets one short notice ("Diese Woche keine neue PDF gefunden.", a template).
 2. **Render.** `pdftoppm` turns every page into a JPEG (150 dpi by default).
 3. **Stamp.** Optionally, a short text is drawn onto the first page or every page, so the pictures
    in the shared album can be told apart. The text is a template; by default it is the post's
@@ -45,9 +48,14 @@ flowchart TD
    out, so a page that is too large stops the run instead of leaving half a post
    ([Telegram calls](../reference/configuration.md#telegram-calls)). See
    [Decisions](decisions.md#telegram-as-the-delivery-channel) for why the limits shape the post.
-6. **State.** Each source file's identity and every sent message are recorded, so a retry, a
-   restart or a catch-up run never sends the same thing twice and a half-finished run continues
-   where it stopped.
+6. **State.** Every sent message is recorded in the
+   [state database](../reference/state-database.md) the moment Telegram confirms it, under the
+   post of the file's SHA-256; once the post is complete, the remote file is recorded as seen. So
+   a retry, a restart or a catch-up run never sends the same file twice, and a post that failed
+   halfway — after the first album, say — continues with the next album instead of starting over,
+   without a second caption. A failure on one file stops the run, but the files before it stay
+   posted; the failed one is picked up by the next run. `--force` is the only way to send a file
+   again ([CLI reference](../reference/cli.md#once)).
 7. **Errors.** If a step fails, the operator gets a short Telegram message and the failure is
    logged; the run is tried again later.
 
