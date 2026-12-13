@@ -32,8 +32,10 @@ flowchart TD
    skipped. If there is no new file and nothing was ingested this week, the operator gets one short
    notice ("Diese Woche keine neue PDF gefunden.", a template).
 2. **Render.** `pdftoppm` turns every page into a JPEG (150 dpi by default).
-3. **Stamp.** Optionally, a short text — such as the date or the week — is drawn onto the first
-   page or every page. The text is a template; the stamp can be switched off.
+3. **Stamp.** Optionally, a short text is drawn onto the first page or every page, so the pictures
+   in the shared album can be told apart. The text is a template; by default it is the post's
+   message from step 4 (`KW 51/2026`), which is therefore rendered first. The stamp is off until
+   it is [switched on](../reference/configuration.md#stamp).
 4. **Message.** The post's text is rendered from a template with values such as the date, the
    ISO week and the file name ([templates](../reference/templates.md)).
 5. **Send.** The images go out as Telegram albums of at most ten, with the message as the

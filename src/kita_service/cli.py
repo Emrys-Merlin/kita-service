@@ -35,12 +35,16 @@ from kita_service.source import (
     select_candidates,
     sha256_file,
 )
+from kita_service.stamp import Pages, StampError, color_hex, stamp_pages
 from kita_service.telegram import BotApiClient, TelegramClient, TelegramError
 from kita_service.templates import (
     EXAMPLE_FILE_NAME,
     EXAMPLE_NOTE,
+    EXAMPLE_PAGE,
     EXAMPLE_PAGES,
     TemplateRenderError,
+    example_values,
+    template_values,
 )
 
 DEFAULT_OUT = "out"
@@ -84,6 +88,7 @@ def main(
         SourceError,
         SourceMissing,
         TemplateRenderError,
+        StampError,
         PostError,
         TelegramError,
         OSError,
@@ -203,9 +208,20 @@ def _prepare(
     print(f"{prefix}{len(pages)} page(s) from {pdf} written to {out}/")
     for page in pages:
         print(f"  {page}")
-    message = render_message(config, clock.now(), file_name=pdf.stem, pages=len(pages))
+    now = clock.now()
+    message = render_message(config, now, file_name=pdf.stem, pages=len(pages))
     (out / MESSAGE_FILE).write_text(message + "\n", encoding="utf-8")
     _print_text(f"Message ({out / MESSAGE_FILE})", message)
+    if config.stamp.enabled:
+        values = template_values(now, config.timezone, file_name=pdf.stem, pages=len(pages))
+        stamped = stamp_pages(
+            pages,
+            lambda page: config.stamp.text.render(values | {"page": page, "caption": message}),
+            config.stamp.pages,
+            config.stamp.style,
+            config.render.jpeg_quality,
+        )
+        print(f"{prefix}stamped {len(stamped)} page(s)")
     steps = plan_post(pages, pdf, message, config.telegram.send_pdf)
     return _Post(pdf, out, steps)
 
@@ -244,7 +260,11 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
     print(f"Timezone: {config.timezone.key}")
     print(f"Render: {config.render.dpi} dpi, JPEG quality {config.render.jpeg_quality}")
     print(f"Source: {_source_line(config, environ, clock)}")
-    _print_text("Message (example values)", _message_preview(config, clock))
+    message = _message_preview(config, clock)
+    _print_text("Message (example values)", message)
+    print(f"Stamp: {_stamp_line(config)}")
+    if config.stamp.enabled:
+        _print_text("Stamp text (example values, page 1)", _stamp_preview(config, clock, message))
     print(f"Telegram: {_telegram_line(config, environ)}")
     print(f"Log level: {log_level(environ)}")
     print(f"Config OK: {path}")
@@ -257,6 +277,29 @@ def _message_preview(config: Config, clock: Clock) -> str:
         return render_message(
             config, clock.now(), file_name=EXAMPLE_FILE_NAME, pages=EXAMPLE_PAGES, note=EXAMPLE_NOTE
         )
+    except TemplateRenderError as e:
+        raise ConfigError(str(e)) from e
+
+
+def _stamp_line(config: Config) -> str:
+    stamp = config.stamp
+    if not stamp.enabled:
+        return "off"
+    style = stamp.style
+    pages = "first page" if stamp.pages is Pages.FIRST else "all pages"
+    font = str(style.font) if style.font else "bundled font"
+    return (
+        f"on, {pages}, {style.position.value}, font size {style.font_size:g} and margin "
+        f"{style.margin:g} of the page height, {font}, colour {color_hex(style.color)} on "
+        f"{color_hex(style.background)}"
+    )
+
+
+def _stamp_preview(config: Config, clock: Clock, caption: str) -> str:
+    """The stamp text for page 1 now, with the example values and the previewed message."""
+    values = example_values(config.timezone, clock.now())
+    try:
+        return config.stamp.text.render(values | {"page": EXAMPLE_PAGE, "caption": caption})
     except TemplateRenderError as e:
         raise ConfigError(str(e)) from e
 

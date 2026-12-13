@@ -2,9 +2,9 @@
 
 Every template is compiled when the config loads. `compile_template` rejects a syntax error and
 any variable outside the template's allowed set, so a typo fails at startup, not on Monday. Each
-template draws its allowed set from the one table `VARIABLES`: the message gets
-`MESSAGE_VARIABLES`; the stamp will add `page`. The table is documented in
-`docs/reference/templates.md`.
+template draws its allowed set from the one table `VARIABLES`: the message gets the shared ones
+(`MESSAGE_VARIABLES`); the stamp also gets `page` and `caption` (`STAMP_VARIABLES`). The table is
+documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
@@ -33,6 +33,8 @@ VARIABLES: Mapping[str, str] = {
     "file_name": "the PDF's file name without extension",
     "pages": "number of pages (int)",
     "note": "short text given with /ingest or --note; empty if none",
+    "page": "number of the page being stamped (int); stamp only",
+    "caption": "the post's message, rendered from message.template; stamp only",
 }
 
 # Realistic values for previews and the load-time length check. The fixed moment has a
@@ -41,8 +43,11 @@ EXAMPLE_MOMENT = (2026, 12, 14, 18, 0)
 EXAMPLE_FILE_NAME = "Wochenplan KW51"
 EXAMPLE_PAGES = 4
 EXAMPLE_NOTE = "Sommerfest"
+EXAMPLE_PAGE = 1
 
-MESSAGE_VARIABLES: frozenset[str] = frozenset(VARIABLES)
+STAMP_ONLY: frozenset[str] = frozenset({"page", "caption"})
+MESSAGE_VARIABLES: frozenset[str] = frozenset(VARIABLES) - STAMP_ONLY
+STAMP_VARIABLES: frozenset[str] = frozenset(VARIABLES)
 
 
 class TemplateRenderError(Exception):
@@ -148,8 +153,11 @@ __all__ = [
     "EXAMPLE_FILE_NAME",
     "EXAMPLE_MOMENT",
     "EXAMPLE_NOTE",
+    "EXAMPLE_PAGE",
     "EXAMPLE_PAGES",
     "MESSAGE_VARIABLES",
+    "STAMP_ONLY",
+    "STAMP_VARIABLES",
     "VARIABLES",
     "Template",
     "TemplateRenderError",
