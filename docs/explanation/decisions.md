@@ -33,8 +33,9 @@ that brings one back has to answer the points above first.
 The Telegram Bot API is a plain HTTPS API with no registration hoops: a bot from @BotFather and
 the operator's chat ID are enough. Its messages work with the iOS share sheet, which is what the
 manual forwarding needs. kita-service calls the API directly with `httpx` — no bot framework,
-because the bot does very little: it sends the post, and it understands exactly one command,
-[`/ingest`](#ingesting-a-pdf-from-the-phone).
+because the bot does very little: it sends the post, and it understands two commands,
+[`/ingest`](#ingesting-a-pdf-from-the-phone) and [`/check`](#checking-the-folder-now), plus a
+help text.
 
 Telegram limits what "one post" can be:
 
@@ -77,6 +78,27 @@ post are built and tested without any chat.
 
 Telegram lets a bot download files of at most 20 MB, so a larger PDF has to reach pCloud another
 way.
+
+## Checking the folder now
+
+Files also reach the pCloud folder without the bot: the operator puts them there by hand (with
+the pCloud app on the phone, for example), or something else syncs them in. On its own, such a
+file is only picked up by the next weekly check, possibly days later. So the operator can send
+`/check` in the same chat they use for `/ingest`, right after dropping the file, and the folder
+check runs at once.
+
+`/ingest` does not cover this: the file is already in pCloud — sending it to the bot would upload
+a second copy under a name with a counter — and it may not be on the phone as a file at all.
+
+- **No new behaviour, only a trigger.** `/check` runs exactly the weekly check: the same
+  selection, the same "new" and "already posted" rules, one post per new file, oldest first,
+  under the same lock as the weekly check and `/ingest`. It takes no arguments; sending a file
+  again stays `once --force` on the command line.
+- **It is not the week's check.** The scheduled check still runs at its slot, and the weekly
+  "nothing new" notice comes only from it. Files that `/check` posted are seen by then and not
+  posted again. An empty `/check` gets a short answer of its own instead.
+
+So the bot stays a small tool, not a general chat bot.
 
 ## pCloud through rclone
 
@@ -157,5 +179,5 @@ pattern and the age limit left configurable.
 
 - Any automated posting to WhatsApp (no WAHA, Baileys, whatsmeow or Cloud API).
 - Any upload to iCloud (Drive or Photos).
-- A general chat bot. The bot knows `/ingest` and a help text; it does not answer anyone but the
-  configured chat.
+- A general chat bot. The bot knows `/ingest`, `/check` and a help text; it does not answer
+  anyone but the configured chat.

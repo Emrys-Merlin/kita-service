@@ -74,8 +74,8 @@ The service is `down` while one of these holds, with the reason in `reasons`:
 
 A tick in progress — a check that renders and sends several files — counts as alive for up to
 30 minutes (or 3 ticks, if that is longer), so a long check does not make the service down. The
-same holds for the bot while it handles a command (an `/ingest`, which may also wait for a
-weekly check to finish). A
+same holds for the bot while it handles a command (an `/ingest` or a `/check`, which may also
+wait for a weekly check to finish). A
 tick fails when one of its jobs raises an unexpected error (the state database is locked, for
 example); a failed weekly check is not one of those, it is handled and reported.
 
@@ -84,7 +84,7 @@ example); a failed weekly check is not one of those, it is handled and reported.
 A failed or missed weekly check is a warning, not a reason to be down: a passing rclone or
 Telegram problem must not make `podman auto-update` roll back a working image. A bot that cannot
 poll Telegram for minutes is a reason (a broken bot token makes every poll fail, and an image
-that cannot read the chat should be rolled back); a failed `/ingest` is neither, it is answered
+that cannot read the chat should be rolled back); a failed `/ingest` or `/check` is neither, it is answered
 in the chat. The operator gets
 an [error message](configuration.md#errors) in the chat for it anyway.
 

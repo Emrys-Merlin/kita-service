@@ -51,6 +51,7 @@ names the key (for example `render.dpii`).
 | `bot.already_sent` | `"Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."` | the same | The answer when the PDF was posted before. |
 | `bot.not_a_pdf` | `"Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."` | the same | The answer to `/ingest` without a PDF. |
 | `bot.too_large` | `"Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."` | the same | The answer to `/ingest` with a file over 20 MB. |
+| `bot.check_nothing_new` | `"Keine neuen Dateien."` | the same | The answer to `/check` when it posted nothing. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -221,7 +222,7 @@ uploaded right after one check could then be too old for the next one.
 ### Bot
 
 While [`kita-service run`](cli.md#run) runs, the bot reads the chat for
-[commands](cli.md#bot-commands): `/ingest` with a PDF, `/help`. `bot.enabled = false` turns it
+[commands](cli.md#bot-commands): `/ingest` with a PDF, `/check`, `/help`. `bot.enabled = false` turns it
 off entirely: `run` then asks Telegram for nothing and only does the weekly check.
 
 - **Polling.** The bot asks Telegram for new messages with long polling (`getUpdates`): each
@@ -230,9 +231,9 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   retried after 5 s, then 10 s, 20 s, … up to 5 minutes (longer if Telegram asks for it with
   `429`); a successful one starts over at 5 s. Polling that fails for longer than 3 ×
   `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
-  report the service down; a failed `/ingest` does not.
-- **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf` and
-  `bot.too_large` are the bot's answers, [Jinja2 templates](templates.md) with the
+  report the service down; a failed `/ingest` or `/check` does not.
+- **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`,
+  `bot.too_large` and `bot.check_nothing_new` are the bot's answers, [Jinja2 templates](templates.md) with the
   [time variables](templates.md#variables), checked when the config loads. In
   `bot.already_sent` the time variables are those of the moment the earlier post completed, so
   `{{ date }}` is the day it was sent; in the others they are the current time. An empty text
@@ -246,10 +247,13 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
     /ingest Sommerfest – hängt den Text an die Nachricht an.
     /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
     Du kannst auch mit /ingest auf eine PDF im Chat antworten.
+
+    /check – prüft den Ordner jetzt und schickt jede neue PDF, die dort liegt, als Beitrag zurück (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
     ```
 
 - **Command menu.** The descriptions in the chat's command menu (`/ingest`: "PDF hochladen und
-  als Beitrag zurückschicken", `/help`: "Kurze Anleitung") are fixed.
+  als Beitrag zurückschicken", `/check`: "Ordner jetzt nach neuen PDFs durchsuchen", `/help`:
+  "Kurze Anleitung") are fixed.
 
 ### Durations
 

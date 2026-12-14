@@ -21,19 +21,22 @@ from kita_service.bot import (
     Bot,
     BotCommand,
     Command,
+    check_answer,
     ingest_args,
     is_pdf,
     parse_command,
     safe_file_name,
 )
-from kita_service.clock import FixedClock
+from kita_service.clock import FixedClock, IsoWeek
 from kita_service.config import Config, parse_config
 from kita_service.health import check
 from kita_service.notify import Notifier
-from kita_service.pipeline import Pipeline
+from kita_service.pipeline import CheckResult, FoundFile, Pipeline, PostResult
+from kita_service.render import RenderError
+from kita_service.schedule import Action
 from kita_service.service import Service
 from kita_service.source import SourceError
-from kita_service.store import PostSource, Store
+from kita_service.store import PostSource, SeenOutcome, Store
 from kita_service.telegram import (
     BotApiClient,
     Document,
@@ -52,6 +55,7 @@ CHAT = "42"
 STRANGER = "666"
 PDF = b"%PDF-1.4 Wochenplan"
 RECEIVED = "PDF erhalten, wird hochgeladen …"
+NOTHING_NEW = "Keine neuen Dateien."
 
 
 # --- building updates ----------------------------------------------------------------------------
@@ -524,8 +528,8 @@ def test_handlers_can_be_added(setup: Setup) -> None:
     """The extension points for later commands, replies and update kinds."""
     seen: list[str] = []
 
-    async def check(command: Command) -> None:
-        seen.append(f"check {command.args}")
+    async def demo(command: Command) -> None:
+        seen.append(f"demo {command.args}")
 
     async def reply(m: Message, u: Update) -> bool:
         if m.reply_to is not None and m.reply_to.from_bot:
@@ -536,13 +540,14 @@ def test_handlers_can_be_added(setup: Setup) -> None:
     async def callback(u: Update) -> None:
         seen.append("callback")
 
-    setup.bot.commands["check"] = BotCommand(check, "Ordner prüfen")
+    setup.bot.commands["demo"] = BotCommand(demo, "Vorführen")
     setup.bot.message_handlers.append(reply)
     setup.bot.update_handlers["callback_query"] = callback
     assert setup.bot.menu == [
         ("ingest", "PDF hochladen und als Beitrag zurückschicken"),
+        ("check", "Ordner jetzt nach neuen PDFs durchsuchen"),
         ("help", "Kurze Anleitung"),
-        ("check", "Ordner prüfen"),
+        ("demo", "Vorführen"),
     ]
     assert setup.bot.allowed_updates == ["message", "callback_query"]
     bot_message = message(3, text="KW 51", from_bot=True)
@@ -550,13 +555,13 @@ def test_handlers_can_be_added(setup: Setup) -> None:
     assert tap is not None
     assert tap.kind == "callback_query"
     setup.handle(
-        update(1, message(text="/check now")),
+        update(1, message(text="/demo now")),
         update(2, message(text="Sommerfest", reply=bot_message)),
         tap,
     )
     # A callback query has no chat in `Update.chat_id` yet (#18 adds it there), so it is
     # ignored like a message from another chat.
-    assert seen == ["check now", "reply Sommerfest"]
+    assert seen == ["demo now", "reply Sommerfest"]
 
 
 # --- the lock ------------------------------------------------------------------------------------
@@ -606,6 +611,206 @@ def test_weekly_check_and_ingest_never_overlap(tmp_path: Path, store: Store) -> 
         assert end == "end " + start.removeprefix("start ")
 
 
+# --- /check --------------------------------------------------------------------------------------
+
+
+class ListingSource(FakeSource):
+    """Counts how often the folder is listed."""
+
+    def __init__(self, upload_time: datetime | None = None) -> None:
+        super().__init__(upload_time=upload_time)
+        self.listed = 0
+
+    def list(self, folder: str = "") -> Any:
+        self.listed += 1
+        return super().list(folder)
+
+
+class FailingRenderer(FakeRenderer):
+    """Fails to render a PDF named `fail` while `failing` is set."""
+
+    def __init__(self, fail: str) -> None:
+        super().__init__(2)
+        self.fail = fail
+        self.failing = True
+
+    def render(self, pdf: Path, out_dir: Path, dpi: int, jpeg_quality: int) -> list[Path]:
+        if self.failing and pdf.name == self.fail:
+            raise RenderError("render: pdftoppm failed")
+        return super().render(pdf, out_dir, dpi, jpeg_quality)
+
+
+def check_update(update_id: int, text: str = "/check", **kw: Any) -> Update:
+    return update(update_id, message(200 + update_id, text=text, **kw))
+
+
+def sent_pdfs(s: Setup) -> list[str]:
+    return [call.files[0].name for call in s.calls if call.method == "sendDocument"]
+
+
+def test_check_answer() -> None:
+    nothing = CheckResult([], [], [])
+    assert check_answer(nothing) == "check_nothing_new"
+    posted = PostResult(FoundFile(Path("a.pdf"), "0" * 64), None, sent=True)
+    assert check_answer(CheckResult([posted], [], [])) is None
+
+
+def test_check_posts_every_new_file_oldest_first(tmp_path: Path, store: Store) -> None:
+    source = ListingSource()
+    newer = source.add("b.pdf", NOW - timedelta(days=1), b"%PDF b")
+    older = source.add("a.pdf", NOW - timedelta(days=2), b"%PDF a")
+    s = Setup(tmp_path, store=store, source=source)
+    first = check_update(1, "/check@kita_bot")
+    s.handle(first)
+    assert s.methods() == ["sendMediaGroup", "sendDocument"] * 2
+    assert sent_pdfs(s) == ["a.pdf", "b.pdf"]
+    assert s.texts() == []  # the posts are the answer
+    posts = store.posts()
+    assert [(p.file_name, p.source, p.completed) for p in posts] == [
+        ("a.pdf", PostSource.CHECK, True),
+        ("b.pdf", PostSource.CHECK, True),
+    ]
+    for remote_file, post in ((older, posts[0]), (newer, posts[1])):
+        seen = store.seen_file(remote_file)
+        assert seen is not None
+        assert (seen.outcome, seen.post_id) == (SeenOutcome.POSTED, post.id)
+    assert store.last_update_id() == 1
+
+    # A second /check: nothing new, one short answer to it.
+    s.handle(check_update(2))
+    assert len(s.calls) == 5
+    assert s.texts() == [NOTHING_NEW]
+    assert s.calls[-1].reply_to == 202
+    assert len(store.posts()) == 2
+
+    # The same updates delivered again: nothing at all.
+    listed = source.listed
+    s.handle(first, check_update(2))
+    assert len(s.calls) == 5
+    assert source.listed == listed
+
+
+def test_check_ignores_arguments(tmp_path: Path, store: Store) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1))
+    s = Setup(tmp_path, store=store, source=source)
+    s.handle(check_update(1, "/check force"))
+    assert sent_pdfs(s) == ["a.pdf"]
+    s.handle(check_update(2, "/check force"))
+    assert s.texts() == [NOTHING_NEW]
+    assert len(store.posts()) == 1
+
+
+def test_check_from_another_chat_is_ignored(
+    tmp_path: Path, store: Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="kita_service.bot")
+    source = ListingSource()
+    source.add("a.pdf", NOW - timedelta(days=1))
+    s = Setup(tmp_path, store=store, source=source)
+    s.handle(check_update(1, chat=STRANGER))
+    assert s.calls == []
+    assert source.listed == 0
+    assert store.posts() == []
+    assert store.last_update_id() is None
+    assert s.bot.offset == 2
+    assert "ignoring update 1 from chat 666" in caplog.text
+    assert "/check" not in caplog.text
+
+
+def test_check_failure_on_file_two_answers_and_resumes(tmp_path: Path, store: Store) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=2), b"%PDF a")
+    b = source.add("b.pdf", NOW - timedelta(days=1), b"%PDF b")
+    renderer = FailingRenderer("b.pdf")
+    s = Setup(tmp_path, store=store, source=source, renderer=renderer)
+    s.handle(check_update(1))
+    assert sent_pdfs(s) == ["a.pdf"]
+    assert s.texts() == ["⚠️ kita-service: render failed — render: pdftoppm failed"]
+    assert s.calls[-1].reply_to == 201
+    assert [p.file_name for p in store.posts()] == ["a.pdf"]
+    assert store.seen_file(b) is None
+    assert store.last_update_id() == 1
+
+    renderer.failing = False
+    s.handle(check_update(2))
+    assert sent_pdfs(s) == ["a.pdf", "b.pdf"]
+    assert [p.file_name for p in store.posts()] == ["a.pdf", "b.pdf"]
+    assert len(s.texts()) == 1  # no "nothing new": a file was posted
+
+
+def test_check_sees_an_ingested_file_as_sent(tmp_path: Path, store: Store) -> None:
+    source = FakeSource(upload_time=NOW)
+    s = Setup(tmp_path, store=store, source=source)
+    s.handle(ingest_update(1))
+    (uploaded,) = source.uploaded
+    calls = len(s.calls)
+    s.handle(check_update(2))
+    assert s.texts()[-1] == NOTHING_NEW
+    assert len(s.calls) == calls + 1
+    assert len(store.posts()) == 1
+    seen = store.seen_file(uploaded)
+    assert seen is not None
+    assert seen.outcome == SeenOutcome.SKIPPED
+
+
+@pytest.mark.parametrize("with_file", [True, False])
+def test_check_is_not_the_weekly_check(tmp_path: Path, store: Store, with_file: bool) -> None:
+    slot = datetime(2026, 12, 13, 18, 0, tzinfo=BERLIN)  # Sunday of ISO week 50
+    week = IsoWeek(2026, 50)
+    source = FakeSource()
+    if with_file:
+        source.add("a.pdf", slot - timedelta(days=1))
+    s = Setup(tmp_path, store=store, clock=FixedClock(slot + timedelta(minutes=5)), source=source)
+    s.handle(check_update(1))
+    assert store.weekly_check(week) is None
+    assert not store.nothing_new_notice_sent(week)
+    assert s.texts() == ([] if with_file else [NOTHING_NEW])
+
+    # The scheduled check still runs at its slot, and does not post the file again.
+    decision = s.service.reconcile_weekly_check()
+    assert decision.action == Action.RUN
+    assert store.check_completed(week)
+    assert len(store.posts()) == (1 if with_file else 0)
+    if with_file:
+        assert s.texts() == []  # something was posted this week: no notice
+    else:
+        assert s.texts() == [NOTHING_NEW, "Diese Woche keine neue PDF gefunden."]
+
+
+def test_check_weekly_check_and_ingest_never_overlap(tmp_path: Path, store: Store) -> None:
+    slot = datetime(2026, 12, 13, 18, 0, tzinfo=BERLIN)
+    source = FakeSource(upload_time=slot)
+    source.add("weekly.pdf", slot - timedelta(days=1), b"%PDF weekly")
+    renderer = TrackingRenderer()
+    s = Setup(
+        tmp_path,
+        store=store,
+        clock=FixedClock(slot + timedelta(minutes=5)),
+        source=source,
+        renderer=renderer,
+    )
+
+    async def all_three() -> None:
+        await asyncio.gather(
+            s.bot.handle(check_update(1)),
+            s.service.weekly_check(s.clock.now()),
+            s.bot.handle(ingest_update(2)),
+        )
+
+    asyncio.run(all_three())
+    # Each file is rendered once (whichever check came first posted weekly.pdf), never two at a
+    # time.
+    assert sorted(renderer.events) == sorted(
+        ["start weekly.pdf", "end weekly.pdf", "start Wochenplan.pdf", "end Wochenplan.pdf"]
+    )
+    for i in (0, 2):
+        start, end = renderer.events[i], renderer.events[i + 1]
+        assert start.startswith("start ")
+        assert end == "end " + start.removeprefix("start ")
+    assert len(store.posts()) == 2
+
+
 # --- the poll loop -------------------------------------------------------------------------------
 
 
@@ -642,6 +847,7 @@ def test_poll_loop_handles_updates_and_acknowledges(setup: Setup, store: Store) 
     assert second[0] == 12  # both acknowledged
     assert setup.telegram.commands == [
         ("ingest", "PDF hochladen und als Beitrag zurückschicken"),
+        ("check", "Ordner jetzt nach neuen PDFs durchsuchen"),
         ("help", "Kurze Anleitung"),
     ]
     assert setup.methods() == ["sendMessage", "sendMediaGroup", "sendDocument", "sendMessage"]

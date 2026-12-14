@@ -12,7 +12,7 @@ so they can change without a release:
 | [`errors.template`](configuration.md#errors) | The message sent to the chat when a step fails. | the [time variables](#variables), `step` and `error` |
 | [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
 | [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
-| [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
+| [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`, `bot.check_nothing_new`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
 
 Each template allows its own set of variables, drawn from the one table [below](#variables); a
 variable outside a template's set is a configuration error.

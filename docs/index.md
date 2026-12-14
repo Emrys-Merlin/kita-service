@@ -11,7 +11,9 @@ images to a shared photo album. kita-service never posts there itself —
 
 When a PDF reaches the phone before it reaches pCloud, the operator sends it to the bot with
 `/ingest`: kita-service uploads it to pCloud and sends the post back right away
-([how it works](explanation/weekly-run.md#ingest-the-same-run-started-from-the-phone)).
+([how it works](explanation/weekly-run.md#ingest-the-same-run-started-from-the-phone)). A PDF
+put into the pCloud folder by hand is posted at once with `/check`
+([how it works](explanation/weekly-run.md#check-the-same-run-started-from-the-chat)).
 
 ```mermaid
 flowchart LR

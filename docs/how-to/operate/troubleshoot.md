@@ -154,7 +154,7 @@ it is only printed (exit code 1). Check the log when an expected post does not a
 
 ## The bot does not answer
 
-`/ingest` or `/help` gets no answer at all:
+`/ingest`, `/check` or `/help` gets no answer at all:
 
 1. Check that [`kita-service run`](../../reference/cli.md#run) is running and that
    [`bot.enabled`](../../reference/configuration.md#bot) is not `false`
@@ -163,8 +163,8 @@ it is only printed (exit code 1). Check the log when an expected post does not a
    the bot answers nobody else. Its log has a line
    `ignoring update N from chat CHAT_ID: not TELEGRAM_CHAT_ID` for each message from another
    chat; compare that id with `TELEGRAM_CHAT_ID`.
-3. Check that the message starts with the command: as the caption of the PDF, or as a reply to
-   it. Other text gets no answer on purpose.
+3. Check that the message starts with the command: for `/ingest` as the caption of the PDF, or
+   as a reply to it. Other text gets no answer on purpose.
 4. Look at the log and the [health endpoint](../../reference/health-endpoint.md)
    (`kita-service health`) for `polling Telegram failed: …` or a `Telegram poll` reason:
     - `401 Unauthorized`: the bot token is wrong; check `TELEGRAM_BOT_TOKEN`.
