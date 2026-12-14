@@ -115,11 +115,14 @@ class Found:
 
 @dataclass(frozen=True)
 class CheckResult:
-    """The result of `check`: files posted, files skipped (already sent) and files seen before."""
+    """The result of `check`: files posted, files skipped (already sent) and files seen before;
+    with a question for a note (`kita_service.notes`), the new files asked about instead of
+    posted."""
 
     posted: list[PostResult]
     skipped: list[PostResult]
     seen: list[RemoteFile]
+    asked: list[FoundFile] = field(default_factory=list)
 
 
 @failing_step(FailedStep.FETCH)

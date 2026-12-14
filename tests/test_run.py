@@ -67,9 +67,13 @@ def test_signal_ends_run_with_exit_0(
     clock = SignalClock(SLOT, sig)
     assert main(["run"], env(workdir), FakeRenderer(1), source, clock, telegram) == 0
     assert clock.sleeps == 2
-    assert [call.method for call in telegram.calls] == ["sendPhoto", "sendDocument"]
+    # The default config asks for a note first: one question, page 1 with the button.
+    (question,) = telegram.calls
+    assert question.method == "sendPhoto"
+    assert question.buttons == (("Ohne Notiz", "nonote:1"),)
     with Store(workdir / "state.db") as store:
         assert store.check_completed(IsoWeek(2026, 50))
+        assert [n.question_message_id for n in store.open_pending_notes()] == [1]
     out = capsys.readouterr().out
     assert "kita-service" in out
     assert "weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h" in out

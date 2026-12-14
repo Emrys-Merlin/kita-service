@@ -49,19 +49,36 @@ class Message:
 
 
 @dataclass(frozen=True)
+class CallbackQuery:
+    """A tap on an inline keyboard button: its id (for `answerCallbackQuery`), the button's
+    `callback_data`, and the message the button is on."""
+
+    id: str
+    data: str | None = None
+    message: Message | None = None
+
+
+@dataclass(frozen=True)
 class Update:
-    """One update. `message` is set for the kind `message`; `raw` is the whole JSON object, for
-    kinds that are not parsed into fields (yet)."""
+    """One update. `message` is set for the kind `message`, `callback_query` for the kind
+    `callback_query`; `raw` is the whole JSON object, for kinds that are not parsed into fields
+    (yet)."""
 
     update_id: int
     kind: str
     message: Message | None = None
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    callback_query: CallbackQuery | None = None
 
     @property
     def chat_id(self) -> str | None:
-        """The chat the update comes from, if kita-service can tell."""
-        return None if self.message is None else self.message.chat_id
+        """The chat the update comes from, if kita-service can tell: the message's chat, or for
+        a button tap the chat of the message the button is on."""
+        if self.message is not None:
+            return self.message.chat_id
+        if self.callback_query is not None and self.callback_query.message is not None:
+            return self.callback_query.message.chat_id
+        return None
 
 
 def parse_update(data: Mapping[str, Any]) -> Update | None:
@@ -73,7 +90,19 @@ def parse_update(data: Mapping[str, Any]) -> Update | None:
     kind = kinds[0] if kinds else "unknown"
     raw_message = data.get("message")
     message = parse_message(raw_message) if isinstance(raw_message, Mapping) else None
-    return Update(update_id, kind, message, data)
+    raw_query = data.get("callback_query")
+    query = _callback_query(raw_query) if isinstance(raw_query, Mapping) else None
+    return Update(update_id, kind, message, data, query)
+
+
+def _callback_query(data: Mapping[str, Any]) -> CallbackQuery | None:
+    query_id = data.get("id")
+    if not isinstance(query_id, str):
+        return None
+    payload = data.get("data")
+    raw_message = data.get("message")
+    message = parse_message(raw_message) if isinstance(raw_message, Mapping) else None
+    return CallbackQuery(query_id, payload if isinstance(payload, str) else None, message)
 
 
 def parse_message(data: Mapping[str, Any], *, nested: bool = False) -> Message | None:
@@ -133,4 +162,12 @@ def _is_int(value: object) -> TypeIs[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-__all__ = ["Document", "Entity", "Message", "Update", "parse_message", "parse_update"]
+__all__ = [
+    "CallbackQuery",
+    "Document",
+    "Entity",
+    "Message",
+    "Update",
+    "parse_message",
+    "parse_update",
+]

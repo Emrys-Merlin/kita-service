@@ -10,6 +10,7 @@ from kita_service.telegram.client import (
 )
 from kita_service.telegram.fake import FakeTelegramClient, SentCall
 from kita_service.telegram.updates import (
+    CallbackQuery,
     Document,
     Entity,
     Message,
@@ -22,6 +23,7 @@ __all__ = [
     "API_BASE",
     "DOWNLOAD_METHOD",
     "BotApiClient",
+    "CallbackQuery",
     "Document",
     "Entity",
     "FakeTelegramClient",

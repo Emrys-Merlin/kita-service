@@ -7,13 +7,15 @@ template draws its allowed set from the one table `VARIABLES`: the message gets 
 (`STAMP_VARIABLES`); the error message gets the time variables, `step` and `error`
 (`ERROR_VARIABLES`); the "nothing new" notice only the time variables (`NOTICE_VARIABLES`); the
 name an ingested PDF is uploaded under the time variables, `original_name` and `ext`
-(`INGEST_NAME_VARIABLES`); the bot's answers only the time variables (`BOT_VARIABLES`). The
-table is documented in `docs/reference/templates.md`.
+(`INGEST_NAME_VARIABLES`); the bot's answers the time variables (`BOT_VARIABLES`), the question
+for a note also `file_name` and `pages` (`NOTE_QUESTION_VARIABLES`), its reminder also
+`remaining` (`NOTE_REMINDER_VARIABLES`), and the answer to a `/check` that asked about files
+`count` (`CHECK_ASKED_VARIABLES`). The table is documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 from zoneinfo import ZoneInfo
 
@@ -46,6 +48,9 @@ VARIABLES: Mapping[str, str] = {
     "error": "the error, one line, shortened, secrets removed; errors only",
     "original_name": "the ingested PDF's file name without extension; ingest.name only",
     "ext": "the ingested PDF's extension in lower case, .pdf if it has none; ingest.name only",
+    "remaining": "time left until the file is posted without a note, German text (6 Stunden); "
+    "bot.note_reminder only",
+    "count": "number of new files the check asked about (int); bot.check_asked only",
 }
 
 # Realistic values for previews and the load-time length check. The fixed moment has a
@@ -60,6 +65,8 @@ EXAMPLE_ERROR = "list: rclone failed with exit code 3: directory not found"
 EXAMPLE_ORIGINAL_NAME = "Wochenplan"
 EXAMPLE_EXT = ".pdf"
 DEFAULT_EXT = ".pdf"
+EXAMPLE_REMAINING = "6 Stunden"
+EXAMPLE_COUNT = 2
 
 TIME_VARIABLES: frozenset[str] = frozenset(
     {"date", "now", "iso_week", "iso_year", "year", "month", "day"}
@@ -74,6 +81,9 @@ ERROR_VARIABLES: frozenset[str] = TIME_VARIABLES | ERROR_ONLY
 NOTICE_VARIABLES: frozenset[str] = TIME_VARIABLES
 INGEST_NAME_VARIABLES: frozenset[str] = TIME_VARIABLES | INGEST_ONLY
 BOT_VARIABLES: frozenset[str] = TIME_VARIABLES
+NOTE_QUESTION_VARIABLES: frozenset[str] = TIME_VARIABLES | {"file_name", "pages"}
+NOTE_REMINDER_VARIABLES: frozenset[str] = NOTE_QUESTION_VARIABLES | {"remaining"}
+CHECK_ASKED_VARIABLES: frozenset[str] = TIME_VARIABLES | {"count"}
 
 
 class TemplateRenderError(Exception):
@@ -162,6 +172,8 @@ def example_values(timezone: ZoneInfo, now: datetime | None = None) -> dict[str,
         "error": EXAMPLE_ERROR,
         "original_name": EXAMPLE_ORIGINAL_NAME,
         "ext": EXAMPLE_EXT,
+        "remaining": EXAMPLE_REMAINING,
+        "count": EXAMPLE_COUNT,
     }
 
 
@@ -209,6 +221,24 @@ def check_text(text: str, where: str) -> str:
     return text
 
 
+def german_duration(duration: timedelta) -> str:
+    """`duration` as German text for a message: `6 Stunden`, `1 Stunde 30 Minuten`, `45 Minuten`.
+
+    Rounded to a quarter of an hour from one hour on (a reminder sent a tick late still says
+    `6 Stunden`), else to the minute; never less than `1 Minute`.
+    """
+    minutes = max(round(duration.total_seconds() / 60), 1)
+    if minutes >= 60:
+        minutes = round(minutes / 15) * 15
+    hours, minutes = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} Stunde" if hours == 1 else f"{hours} Stunden")
+    if minutes:
+        parts.append(f"{minutes} Minute" if minutes == 1 else f"{minutes} Minuten")
+    return " ".join(parts)
+
+
 def _describe(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
@@ -216,8 +246,10 @@ def _describe(e: Exception) -> str:
 __all__ = [
     "BOT_VARIABLES",
     "CAPTION_LIMIT",
+    "CHECK_ASKED_VARIABLES",
     "ERROR_ONLY",
     "ERROR_VARIABLES",
+    "EXAMPLE_COUNT",
     "EXAMPLE_ERROR",
     "EXAMPLE_EXT",
     "EXAMPLE_FILE_NAME",
@@ -226,11 +258,14 @@ __all__ = [
     "EXAMPLE_ORIGINAL_NAME",
     "EXAMPLE_PAGE",
     "EXAMPLE_PAGES",
+    "EXAMPLE_REMAINING",
     "EXAMPLE_STEP",
     "FILE_VARIABLES",
     "INGEST_NAME_VARIABLES",
     "INGEST_ONLY",
     "MESSAGE_VARIABLES",
+    "NOTE_QUESTION_VARIABLES",
+    "NOTE_REMINDER_VARIABLES",
     "NOTICE_VARIABLES",
     "STAMP_ONLY",
     "STAMP_VARIABLES",
@@ -245,6 +280,7 @@ __all__ = [
     "check_text",
     "compile_template",
     "example_values",
+    "german_duration",
     "ingest_name_values",
     "template_values",
     "time_values",

@@ -242,6 +242,13 @@ def _once(
                 if not result.posted:
                     # Not an error, and no notice either: only the weekly check sends one.
                     print(f"{pipeline.prefix}nothing new")
+                elif dry_run and not force and _asks_for_note(config):
+                    # `once` never asks; say what the service's folder check would do instead.
+                    for posted in result.posted:
+                        print(
+                            f"Dry run: {posted.file.name}: would ask for a note first "
+                            "(in run's folder check; once posts without asking)"
+                        )
         except StepFailed as failure:
             report_failure(notifier, failure)
             reason = redact(str(failure), secrets)
@@ -499,12 +506,24 @@ def _schedule_line(config: Config) -> str:
     )
 
 
+def _asks_for_note(config: Config) -> bool:
+    """Whether `run`'s folder check asks for a note before it posts a new file."""
+    return config.bot.enabled and config.bot.ask_for_note
+
+
 def _bot_line(config: Config) -> str:
     bot = config.bot
     if not bot.enabled:
         return "off (run reads no commands)"
     timeout = format_duration(bot.poll_timeout)
-    return f"on in run: /ingest, /check, /help; long polling with timeout {timeout}"
+    line = f"on in run: /ingest, /check, /help; long polling with timeout {timeout}"
+    if not bot.ask_for_note:
+        return f"{line}; the folder check posts without asking for a note"
+    return (
+        f"{line}; the folder check asks for a note first, reminds after "
+        f"{format_duration(bot.note_reminder_after)}, posts without one after "
+        f"{format_duration(bot.note_timeout)}"
+    )
 
 
 def _max_age_warning(config: Config) -> str | None:

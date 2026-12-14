@@ -7,7 +7,7 @@ import pytest
 
 from kita_service.errors import FailedStep
 from kita_service.post import Kind
-from kita_service.store import SCHEMA_VERSION, PostSource, SeenOutcome, Store
+from kita_service.store import SCHEMA_VERSION, NoteOutcome, PostSource, SeenOutcome, Store
 
 PAGE = (Path(__file__).parent.parent / "docs" / "reference" / "state-database.md").read_text(
     encoding="utf-8"
@@ -54,7 +54,15 @@ def test_schema_version() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    [*PostSource, *SeenOutcome, *FailedStep, Kind.PHOTO, f"{Kind.ALBUM}:1", Kind.DOCUMENT],
+    [
+        *PostSource,
+        *SeenOutcome,
+        *NoteOutcome,
+        *FailedStep,
+        Kind.PHOTO,
+        f"{Kind.ALBUM}:1",
+        Kind.DOCUMENT,
+    ],
 )
 def test_stored_value_is_listed(value: str) -> None:
     assert f"`{value}`" in PAGE

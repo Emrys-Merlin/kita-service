@@ -38,6 +38,7 @@ def test_migrates_empty_db(tmp_path: Path) -> None:
     assert tables(conn) == [
         "error_notifications",
         "messages",
+        "pending_notes",
         "posts",
         "seen_files",
         "service_state",
@@ -71,7 +72,7 @@ def test_migrates_version_1(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == SCHEMA_VERSION == 6
+        assert store.schema_version == SCHEMA_VERSION == 7
         assert [post.file_name for post in store.posts()] == ["a.pdf"]
         assert store.error_notifications() == []
 

@@ -290,6 +290,33 @@ def test_check_config_bad_bot_answer(
     assert "bot.check_nothing_new" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("toml", "key"),
+    [
+        ('note_question = "{{ datum }}"', "bot.note_question"),
+        ('note_reminder = "{% if %}"', "bot.note_reminder"),
+        ('note_timeout = "6h"', "bot.note_timeout"),
+    ],
+)
+def test_check_config_bad_note_settings(
+    workdir: Path, capsys: pytest.CaptureFixture[str], toml: str, key: str
+) -> None:
+    (workdir / "config.toml").write_text(f"[bot]\n{toml}\n")
+    assert main(["check-config"], {}) == 2
+    assert key in capsys.readouterr().err
+
+
+def test_check_config_note_line(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-config"], {}) == 0
+    assert (
+        "the folder check asks for a note first, reminds after 6h, posts without one after 12h"
+        in capsys.readouterr().out
+    )
+    (workdir / "config.toml").write_text("[bot]\nask_for_note = false\n")
+    assert main(["check-config"], {}) == 0
+    assert "the folder check posts without asking for a note" in capsys.readouterr().out
+
+
 def test_bad_log_level(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["check-config"], {"KITA_LOG_LEVEL": "loud"}) == 2
     assert "KITA_LOG_LEVEL" in capsys.readouterr().err
@@ -338,6 +365,33 @@ def test_dry_run_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) 
     assert [call[0] for call in renderer.calls] == [
         workdir / "work" / "Plan.PDF",
         workdir / "work" / "KW50.pdf",
+    ]
+
+
+def test_dry_run_reports_would_ask(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1), b"a")
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert "Dry run: a.pdf: would post" in out
+    assert (
+        "Dry run: a.pdf: would ask for a note first (in run's folder check; once posts without "
+        "asking)" in out
+    )
+    (workdir / "config.toml").write_text("[bot]\nask_for_note = false\n")
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    assert "would ask" not in capsys.readouterr().out
+
+
+def test_once_never_asks(workdir: Path) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1), b"a")
+    telegram = FakeTelegramClient()
+    env = {**remote_env(workdir), **TELEGRAM_ENV}
+    assert main(["once"], env, FakeRenderer(1), source, CLOCK, telegram) == 0
+    assert [(c.method, c.buttons) for c in telegram.calls] == [
+        ("sendPhoto", ()),
+        ("sendDocument", ()),
     ]
 
 

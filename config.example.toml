@@ -116,3 +116,27 @@ too_large = "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot ni
 # The answer to /check when it posted nothing (no new file in the folder). New files need no
 # answer: their posts are the answer.
 check_nothing_new = "Keine neuen Dateien."
+# The answer to /check when it found new files and asked about each of them (see ask_for_note
+# below); `count` is how many.
+check_asked = "{% if count == 1 %}Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu beantwortet hast.{% else %}{{ count }} neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.{% endif %}"
+# Before the folder check (the weekly one, or /check) posts a new file, ask for a note: page 1
+# as a photo with a question and a button "no note". A reply to the question with a text is the
+# note (`note` in message.template); a tap on the button posts without one. false: post right
+# away, as `once` always does. Needs the bot (enabled = true); /ingest never asks.
+ask_for_note = true
+# Without an answer: one reminder this long after the question, and the post without a note
+# this long after it (longer than the reminder).
+note_reminder_after = "6h"
+note_timeout = "12h"
+# The question's caption (at most 1024 characters), with the time variables, `file_name` and
+# `pages`. Must not be empty.
+note_question = "Neue Datei: {{ file_name }} ({{ pages }} Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe auf „Ohne Notiz“."
+# The button's text (must not be empty), and the short notice Telegram shows when it is tapped
+# (at most 200 characters).
+no_note_button = "Ohne Notiz"
+no_note_toast = "Wird ohne Notiz gesendet."
+# The reminder, a reply to the question; also `file_name`, `pages` and `remaining`, the time
+# left until the post without a note, in German ("6 Stunden").
+note_reminder = "Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."
+# The answer to an answer that comes too late: the question was answered, or timed out, before.
+note_too_late = "Diese Datei wurde schon gesendet."

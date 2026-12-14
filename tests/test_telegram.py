@@ -108,6 +108,52 @@ def test_send_photo(pages: list[Path]) -> None:
     assert fields["photo"] == ("page-1.jpg", pages[0].read_bytes())
 
 
+def test_send_photo_with_button(pages: list[Path]) -> None:
+    requests: list[httpx.Request] = []
+    client = client_with(lambda _: ok({"message_id": 43}), requests)
+    assert client.send_photo(CHAT, pages[0], "Neue Datei", [("Ohne Notiz", "nonote:7")]) == 43
+    fields = form(requests[0])
+    assert text(fields, "caption") == "Neue Datei"
+    assert json.loads(text(fields, "reply_markup")) == {
+        "inline_keyboard": [[{"text": "Ohne Notiz", "callback_data": "nonote:7"}]]
+    }
+    # Without buttons, no keyboard at all.
+    client.send_photo(CHAT, pages[0], "Plan")
+    assert "reply_markup" not in form(requests[1])
+
+
+def test_answer_callback_query() -> None:
+    requests: list[httpx.Request] = []
+    client = client_with(lambda _: ok(True), requests)
+    client.answer_callback_query("query-1", "Wird ohne Notiz gesendet.")
+    client.answer_callback_query("query-2")
+    assert requests[0].url.path == f"/bot{TOKEN}/answerCallbackQuery"
+    assert dict(httpx.QueryParams(requests[0].content.decode())) == {
+        "callback_query_id": "query-1",
+        "text": "Wird ohne Notiz gesendet.",
+    }
+    assert dict(httpx.QueryParams(requests[1].content.decode())) == {"callback_query_id": "query-2"}
+
+
+def test_edit_message_reply_markup_removes_the_buttons() -> None:
+    requests: list[httpx.Request] = []
+    client = client_with(lambda _: ok({"message_id": 43}), requests)
+    client.remove_buttons(CHAT, 43)
+    assert requests[0].url.path == f"/bot{TOKEN}/editMessageReplyMarkup"
+    fields = dict(httpx.QueryParams(requests[0].content.decode()))
+    assert (fields["chat_id"], fields["message_id"]) == (CHAT, "43")
+    assert json.loads(fields["reply_markup"]) == {"inline_keyboard": []}
+
+
+def test_callback_errors_name_the_method() -> None:
+    body = {"ok": False, "error_code": 400, "description": "Bad Request: query is too old"}
+    client = client_with(lambda _: httpx.Response(400, json=body), [])
+    with pytest.raises(TelegramError, match=r"answerCallbackQuery failed 400: .*too old$"):
+        client.answer_callback_query("query-1")
+    with pytest.raises(TelegramError, match=r"editMessageReplyMarkup failed 400"):
+        client.remove_buttons(CHAT, 1)
+
+
 def test_send_document(tmp_path: Path) -> None:
     pdf = tmp_path / "KW50.pdf"
     pdf.write_bytes(b"%PDF-1.4 data")
@@ -244,6 +290,17 @@ def test_fake_client_records(pages: list[Path]) -> None:
     with pytest.raises(TelegramError):
         fake.send_document(CHAT, pages[0])
     assert len(fake.calls) == 3
+    assert fake.send_photo(CHAT, pages[0], "q", [("Ohne Notiz", "nonote:1")]) == 15
+    fake.answer_callback_query("query-1", "ok")
+    fake.remove_buttons(CHAT, 15)
+    assert fake.calls[3].buttons == (("Ohne Notiz", "nonote:1"),)
+    assert (fake.calls[4].method, fake.calls[4].callback_query_id, fake.calls[4].text) == (
+        "answerCallbackQuery",
+        "query-1",
+        "ok",
+    )
+    assert (fake.calls[5].method, fake.calls[5].message_ids) == ("editMessageReplyMarkup", (15,))
+    assert fake.send_message(CHAT, "next") == 16  # the two calls took no message id
 
 
 # --- receiving -----------------------------------------------------------------------------------

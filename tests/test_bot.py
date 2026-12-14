@@ -138,7 +138,8 @@ class Setup:
         source: FakeSource | None = None,
         renderer: FakeRenderer | None = None,
     ) -> None:
-        self.config = config or parse_config({})
+        # The commands' tests post right away; the questions for a note are tested on their own.
+        self.config = config or parse_config({"bot": {"ask_for_note": False}})
         self.clock = clock or FixedClock(NOW)
         self.store = store
         self.telegram = FakeTelegramClient()
@@ -498,7 +499,7 @@ def test_other_chats_are_ignored(
 
 
 def test_empty_answer_sends_nothing(tmp_path: Path, store: Store) -> None:
-    config = parse_config({"bot": {"help": "", "received": ""}})
+    config = parse_config({"bot": {"help": "", "received": "", "ask_for_note": False}})
     s = Setup(tmp_path, store=store, config=config)
     s.handle(update(1, message(text="/help")), ingest_update(2))
     assert s.methods() == ["sendMediaGroup", "sendDocument"]

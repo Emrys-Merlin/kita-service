@@ -16,6 +16,7 @@ from kita_service.errors import FailedStep, StepFailed
 from kita_service.pipeline import FoundFile, Pipeline, check, find_new_files, post_file
 from kita_service.store import PostSource, SeenOutcome, Store
 from kita_service.telegram import FakeTelegramClient, TelegramError
+from kita_service.telegram.client import Button
 
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=ZoneInfo("Europe/Berlin"))
 CLOCK = FixedClock(NOW)
@@ -85,9 +86,15 @@ class FailNth(FakeTelegramClient):
         self._maybe_fail("sendDocument")
         return super().send_document(chat_id, document, caption)
 
-    def send_photo(self, chat_id: str, photo: Path, caption: str | None = None) -> int:
+    def send_photo(
+        self,
+        chat_id: str,
+        photo: Path,
+        caption: str | None = None,
+        buttons: Sequence[Button] = (),
+    ) -> int:
         self._maybe_fail("sendPhoto")
-        return super().send_photo(chat_id, photo, caption)
+        return super().send_photo(chat_id, photo, caption, buttons)
 
     def _maybe_fail(self, method: str) -> None:
         self.count += 1
