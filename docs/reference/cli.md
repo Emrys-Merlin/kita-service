@@ -36,6 +36,10 @@ with 0.
 - Next to the loop, the bot reads the chat for [commands](#bot-commands) (`/ingest`, `/check`,
   `/help`), unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest`, a `/check` and
   the weekly check never run at the same time: one waits for the other.
+- With the bot on, the folder check (weekly or `/check`) first
+  [asks for a note](configuration.md#questions-for-a-note) about each new file and posts it after
+  the answer, unless [`bot.ask_for_note`](configuration.md#bot) is `false`. Every tick also sends
+  the reminders and the posts of questions that timed out.
 - It serves the [health endpoint](health-endpoint.md) on
   [`KITA_HEALTH_PORT`](configuration.md#environment-variables) (8081; `0`: off). A port that
   cannot be opened is logged as an error, and the service runs without the endpoint.
@@ -75,6 +79,8 @@ kita-service once [--dry-run] [--force] [--pdf PATH] [--out DIR]
 ```
 
 Run the folder check once: fetch every new file, render it and send one Telegram post per file.
+`once` never [asks for a note](configuration.md#questions-for-a-note): it posts right away, with
+an empty `note`.
 
 | Option | Effect |
 |---|---|
@@ -201,7 +207,10 @@ If the error message itself cannot be sent, that is logged and the exit code is 
 
 With `--dry-run`, each file that would be posted is rendered as above and reported as
 `Dry run: PATH: would post` (`would post again` with `--force` for a file that was already
-sent). For a post that stopped halfway, the line before it reads
+sent). While [`bot.ask_for_note`](configuration.md#bot) and `bot.enabled` are on, a line per
+such file follows at the end, for the files `run`'s folder check would ask about first:
+`Dry run: PATH: would ask for a note first (in run's folder check; once posts without asking)`
+(not with `--force`). For a post that stopped halfway, the line before it reads
 `Dry run: PATH: would resume the post started on DATE, K of N step(s) already sent`.
 
 With `--dry-run`, next to the pages of each file the command writes `plan.txt`, the messages the
@@ -297,7 +306,7 @@ Stamp text (example values, page 1):
 Telegram: page images, then the PDF; bot and chat set
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
-Bot: on in run: /ingest, /check, /help; long polling with timeout 50s
+Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
 Log level: INFO
@@ -338,7 +347,8 @@ Warning: source.max_age_days (8) is shorter than one week plus schedule.catch_up
 ```
 
 The exit code stays 0. The `Bot` line is `Bot: off (run reads no commands)` while
-[`bot.enabled`](configuration.md#bot) is `false`. `Health endpoint` is `off` when
+[`bot.enabled`](configuration.md#bot) is `false`; it ends with `the folder check posts without
+asking for a note` while [`bot.ask_for_note`](configuration.md#bot) is `false`. `Health endpoint` is `off` when
 `KITA_HEALTH_PORT` is `0`.
 
 ## Exit codes
@@ -367,10 +377,12 @@ While [`run`](#run) runs, the bot reads the chat for commands (unless
   [`[bot]`](configuration.md#bot) (German by default). An empty text sends nothing.
 - **Command menu.** At the start, `run` sets the bot's command menu (`setMyCommands`) to
   `/ingest`, `/check` and `/help`. If that fails, it is logged and the commands work anyway.
-- **Exactly once.** Every handled message is recorded in the
+- **Exactly once.** Every handled message (and tap on a button) is recorded in the
   [state database](state-database.md#telegram_updates), and Telegram is told to forget it; a
   restart continues after the last one.
-
+- **Answers to a question for a note.** A text reply to a
+  [question for a note](configuration.md#questions-for-a-note) is the note; a tap on its button
+  ("Ohne Notiz") means none. Neither is a command; the file's post is the answer.
 | Command | Effect |
 |---|---|
 | `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post, see [below](#ingest-command). |
@@ -431,9 +443,15 @@ already sent files, one post per new file, oldest first, each recorded. It takes
 text after the command is ignored (there is no `force`: use [`once --force`](#once) to send a
 file again).
 
-- **New files:** their posts (page album, message, PDF) are the answer; they go to the chat as
-  usual, not as replies.
-- **Nothing posted** (no new file, or only files whose content was posted before, by `/ingest`
+- **New files**, while [`bot.ask_for_note`](configuration.md#bot) is on (the default): one
+  [question for a note](configuration.md#questions-for-a-note) per file, oldest first, then the
+  answer [`bot.check_asked`](configuration.md#bot) (default `2 neue Dateien gefunden. Die Beiträge
+  kommen, sobald du die Fragen dazu beantwortet hast.`). Each post follows the answer to its
+  question. A file whose content already has an open question counts too, without a second
+  question.
+- **New files**, with `bot.ask_for_note = false`: their posts (page album, message, PDF) are the
+  answer; they go to the chat as usual, not as replies.
+- **Nothing new** (no new file, or only files whose content was posted before, by `/ingest`
   for example): the bot answers [`bot.check_nothing_new`](configuration.md#bot) (default
   `Keine neuen Dateien.`).
 - **A failure** is answered with the [error message](configuration.md#errors), as a reply, even

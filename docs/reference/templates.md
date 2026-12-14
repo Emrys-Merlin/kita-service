@@ -13,6 +13,10 @@ so they can change without a release:
 | [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
 | [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
 | [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`, `bot.check_nothing_new`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
+| [`bot.check_asked`](configuration.md#bot) | The answer to a `/check` that asked for notes. | the [time variables](#variables) and `count` |
+| [`bot.note_question`](configuration.md#questions-for-a-note) | The caption of the question for a note. | the [time variables](#variables), `file_name` and `pages` |
+| [`bot.note_reminder`](configuration.md#questions-for-a-note) | The reminder to an unanswered question. | the [time variables](#variables), `file_name`, `pages` and `remaining` |
+| [`bot.no_note_button`, `bot.no_note_toast`, `bot.note_too_late`](configuration.md#questions-for-a-note) | The question's button, the notice after a tap, the answer to a late answer. | the [time variables](#variables) |
 
 Each template allows its own set of variables, drawn from the one table [below](#variables); a
 variable outside a template's set is a configuration error.
@@ -54,9 +58,10 @@ a configuration error (exit code 2) that names the key, for example `message.tem
 - the template has a syntax error (`{{ date `; the message names the line),
 - it uses a variable that this template does not allow (a typo such as `{{ datum }}`), or
 - rendering it with the [example values](#variables) fails, or gives a text longer than the
-  template allows: 1024 characters for `message.template`, 4096 for `errors.template`,
-  `notices.nothing_new` and the `bot.*` answers; `ingest.name` must give a plain file name (not empty, no `/`, not `.`
-  or `..`).
+  template allows: 1024 characters for `message.template` and `bot.note_question`, 200 for
+  `bot.no_note_toast`, 4096 for `errors.template`, `notices.nothing_new` and the other `bot.*`
+  texts; `ingest.name` must give a plain file name (not empty, no `/`, not `.` or `..`);
+  `bot.note_question` and `bot.no_note_button` must not be empty.
 
 A template that passes these checks can still fail on real values (a long file name, a branch of
 an `{% if %}` the example values do not take). Then the run fails with an error naming the key
@@ -90,7 +95,7 @@ the *shared variables*:
 |---|---|---|---|
 | `file_name` | text | The PDF's file name without the extension. Tells several posts in one week apart. | `Wochenplan KW51` |
 | `pages` | number | The PDF's page count. | `4` |
-| `note` | text | A short text the operator gives with the PDF: [`/ingest <text>`](cli.md#ingest-command) or [`kita-service ingest --note TEXT`](cli.md#ingest). Empty when none is given, and for now always empty for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
+| `note` | text | A short text the operator gives with the PDF: [`/ingest <text>`](cli.md#ingest-command), [`kita-service ingest --note TEXT`](cli.md#ingest), or the answer to the [question for a note](configuration.md#questions-for-a-note) about a file the folder check found. Empty when none is given, and always for `once`. Test it with `{% if note %}`. | `Sommerfest` |
 
 The stamp's text gets two more:
 
@@ -113,6 +118,16 @@ time variables are those of the moment of the ingest:
 |---|---|---|---|
 | `original_name` | text | The ingested PDF's file name without the extension, as it was sent in. | `Wochenplan` |
 | `ext` | text | The PDF's extension in lower case, with the dot; `.pdf` for a file without one. | `.pdf` |
+
+The question for a note ([`bot.note_question`](configuration.md#questions-for-a-note)) gets
+`file_name` and `pages`, but no `note` (it is what the question asks for). Its reminder
+(`bot.note_reminder`) gets those and one of its own; the answer to a `/check` that asked about
+files (`bot.check_asked`) gets `count`:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `remaining` | text | The time left until the file is posted without a note, in German, rounded to a quarter of an hour (to the minute below one hour). | `6 Stunden` |
+| `count` | number | How many new files the `/check` asked about. | `2` |
 
 `iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
 `now.isocalendar().week`, `now.month` or `now.day`.

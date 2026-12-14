@@ -76,6 +76,46 @@ flowchart TD
 `--dry-run` runs steps 1–4 and writes the images, the message and the plan of step 5 to a local
 folder instead of sending them ([CLI reference](../reference/cli.md#once)).
 
+## Asking for a note first
+
+The steps above are how `kita-service once` posts. The service's folder check — the weekly one
+and [`/check`](#check-the-same-run-started-from-the-chat) — puts one step before the post: it
+asks the operator for a **note** ([why](decisions.md#asking-for-a-note-before-posting)), a short
+text such as `Sommerfest` that the message carries (`KW 51/2026 Sommerfest`).
+
+```mermaid
+flowchart TD
+  new[A new file, after step 1] --> open{A question about<br>the same content open?}
+  open -- yes --> seen[Record it as seen; no second question]
+  open -- no --> ask[Render page 1, send it as a question<br>with the button Ohne Notiz]
+  ask --> wait{Answer?}
+  wait -- "reply with a text" --> post[Remove the button;<br>steps 2–6 with the note]
+  wait -- "tap Ohne Notiz" --> post0[Remove the button;<br>steps 2–6 without a note]
+  wait -- "none after 6 h" --> remind[One reminder] --> wait
+  wait -- "none after 12 h" --> post0
+```
+
+- **The check asks, the answer posts.** For each new file, oldest first, the check sends a
+  question instead of the post, and records the file as seen. With that it is done: the week's
+  check counts as completed once every new file was asked about, and a file asked about is new,
+  so there is no "nothing new" notice. The post comes later, when the answer arrives — from the
+  bot, which reads the chat anyway.
+- **Kept until posted.** The fetched file waits in a folder of its own under `KITA_WORK_DIR`
+  (one per SHA-256), so a later file of the same name cannot replace it before its post.
+- **Nothing waits forever.** Every tick the loop looks at the open questions in the
+  [state database](../reference/state-database.md#pending_notes): one reminder after
+  [`bot.note_reminder_after`](../reference/configuration.md#questions-for-a-note), the post
+  without a note after `bot.note_timeout`. Like the weekly check itself, that is a question about
+  (config, state, now), so a restart in between changes nothing: the reminder is not sent twice,
+  and a service that was down past the timeout posts at once.
+- **Still exactly once.** A question is sent once per file and content; only the first answer
+  counts; the post is recorded like every other one, so a post that fails after the answer is
+  retried and resumes instead of starting over.
+
+`/ingest` never asks — its note comes with the command — and neither does `once`, which has
+nobody to answer. Turning [`bot.ask_for_note`](../reference/configuration.md#bot) off brings back
+the plain run above.
+
 ## When the weekly check runs
 
 The service does not sleep until the scheduled moment. It wakes up every tick (a minute by
@@ -168,7 +208,8 @@ steps for a local file.
 A file that reaches the pCloud folder without the bot — put there by hand, or synced in — would
 wait for the next weekly check. When the operator sends `/check` to the bot
 ([why](decisions.md#checking-the-folder-now)), the service runs the very same check at once:
-steps 1–7 above, one post per new file, oldest first, every sent message recorded.
+steps 1–7 above, one post per new file, oldest first, every sent message recorded — after the
+[question for a note](#asking-for-a-note-first), like the weekly check.
 
 It differs from the weekly check only in what it does not do:
 
@@ -176,7 +217,8 @@ It differs from the weekly check only in what it does not do:
   files `/check` posted are seen by then and not posted again.
 - It **never sends the "nothing new" notice.** If it found nothing new, it answers the `/check`
   message with a short reply ([`bot.check_nothing_new`](../reference/configuration.md#bot),
-  default "Keine neuen Dateien.") instead. New files need no answer: their posts are the answer.
+  default "Keine neuen Dateien.") instead. If it asked about new files, it says how many
+  ([`bot.check_asked`](../reference/configuration.md#bot)).
 - A failure is reported as an answer to the `/check` message, every time. The posts sent before
   it stay posted; the next `/check` (or the weekly check) continues with the file that failed.
 

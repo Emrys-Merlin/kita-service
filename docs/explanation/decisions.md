@@ -100,6 +100,30 @@ a second copy under a name with a counter — and it may not be on the phone as 
 
 So the bot stays a small tool, not a general chat bot.
 
+## Asking for a note before posting
+
+A post's message can carry a short **note** — `KW 50/2026 Sommerfest` — that tells the group
+what this week's PDF is about. With `/ingest` the operator gives it with the command. A file the
+folder check finds on its own had no way to get one, and those are exactly the files the operator
+did not just handle by hand. So before the service posts a file the folder check found, it asks:
+page 1 as a photo, a question, and a button for "no note".
+
+- **A button plus a reply, not a form.** Telegram has no message with both a button and a text
+  field. A button alone cannot carry text, and a free text message alone would be ambiguous with
+  several open questions. So the "no note" answer is an inline button, and the note is a normal
+  reply to the question: the reply names the question it answers, which also tells two files
+  apart.
+- **Not reactions.** A 👍/👎 on the question would be quicker, but bots receive reactions less
+  reliably (they are not delivered in every chat), and a reaction cannot carry a note anyway. A
+  labelled button is clearer.
+- **Page 1 as the question.** The operator sees which file it is about — and, with the stamp on,
+  how its pages will look — without opening anything.
+- **Never blocking.** An unanswered question gets one reminder and then posts without a note. A
+  busy week still gets its post, just without the note; the times are configurable.
+- **Only where someone can answer.** The question needs the bot that reads the chat. `once` on the
+  command line and `/ingest` never ask, and `bot.ask_for_note = false` restores posting right
+  away.
+
 ## pCloud through rclone
 
 The PDFs already arrive in pCloud, and rclone already talks to it. kita-service calls `rclone`
@@ -179,5 +203,5 @@ pattern and the age limit left configurable.
 
 - Any automated posting to WhatsApp (no WAHA, Baileys, whatsmeow or Cloud API).
 - Any upload to iCloud (Drive or Photos).
-- A general chat bot. The bot knows `/ingest`, `/check` and a help text; it does not answer
-  anyone but the configured chat.
+- A general chat bot. The bot knows `/ingest`, `/check`, a help text and the answers to its own
+  question for a note; it does not answer anyone but the configured chat.
