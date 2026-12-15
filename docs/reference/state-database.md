@@ -200,8 +200,10 @@ after rclone finished. Key: `id`.
 | `uploaded_at` | `TEXT` | no | Moment the upload finished. |
 
 Ingesting a PDF whose post has not completed yet (the post failed after the upload) uses the
-latest row for its SHA-256 instead of uploading it again. With `--force` the PDF is uploaded
-again and gets a new row. The folder check does not use this table: it recognises an uploaded
+latest row for its SHA-256 instead of uploading it again, as long as that upload is still in the
+base folder (a file at `path` with the PDF's size). If it is missing, the PDF is uploaded again
+([`ingest`](cli.md#ingest)) and gets a new row, which is then the latest. With `--force` the PDF
+is uploaded again and gets a new row. The folder check does not use this table: it recognises an uploaded
 file by its SHA-256 in [`posts`](#posts).
 
 ### `telegram_updates`

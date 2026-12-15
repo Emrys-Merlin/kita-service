@@ -267,14 +267,21 @@ The steps:
     ```
 
     If an earlier attempt uploaded the PDF but its post did not complete, the PDF is not
-    uploaded again; the command prints `PATH: using the upload of DATE, NAME` instead.
+    uploaded again; the command prints `PATH: using the upload of DATE, NAME` instead. That
+    needs the earlier upload to still be in the base folder: a file at `NAME` (ignoring
+    upper/lower case) with the PDF's size. If it was deleted or moved, or another file or a
+    folder took its name, the command prints `PATH: the upload of DATE, NAME, is missing`,
+    uploads the PDF again — to `NAME` if it is free, else with the counter
+    (`2026-KW51_Wochenplan_2.pdf`) — records the new upload and prints
+    `Uploaded PATH again as NAME`.
 
 3. **Post.** The PDF is rendered, stamped and sent exactly as [`once --pdf`](#rendering) does,
     with the note in the message, as a post with `source` = `ingest`. It prints
     `Sent NAME: N message(s)`. A post that stopped halfway is resumed.
 
 With `--dry-run` the lines start with `Dry run: `; step 2 prints `Dry run: would upload PATH as
-NAME`, with the counter resolved against the folder as it is now.
+NAME` (`would upload PATH again as NAME` if the earlier upload is missing), with the counter
+resolved against the folder as it is now.
 
 The next folder check ([`once`](#the-folder-check), the [schedule](configuration.md#schedule))
 lists the uploaded file, finds its SHA-256 already posted, records it as seen and sends nothing:
@@ -482,7 +489,8 @@ schicke ich sie noch einmal.`, with the date of that post).
 A failure is answered with the [error message](configuration.md#errors), as a reply, even if
 the same error was sent before: the step `upload` for the download and everything up to the
 upload, otherwise the step of the post. The update still counts as handled; send the PDF again
-to retry, which resumes a post that stopped halfway and does not upload the file a second time.
+to retry, which resumes a post that stopped halfway and does not upload the file a second time
+(unless the earlier upload is missing from the base folder, see [`ingest`](#ingest)).
 
 ### `/check` {#check-command}
 

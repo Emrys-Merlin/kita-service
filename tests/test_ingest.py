@@ -13,7 +13,7 @@ from kita_service.cli import main
 from kita_service.clock import FixedClock
 from kita_service.config import Config, parse_config
 from kita_service.errors import FailedStep, StepFailed
-from kita_service.ingest import ingest, run_ingest, target_name
+from kita_service.ingest import free_name, ingest, run_ingest, target_name
 from kita_service.notify import Notifier
 from kita_service.pipeline import Pipeline
 from kita_service.source import RemoteFile, SourceError
@@ -106,6 +106,13 @@ def test_name_clash_adds_counter() -> None:
     taken.add("2026-KW51_Wochenplan_2.pdf")
     assert name(taken=taken) == "2026-KW51_Wochenplan_3.pdf"
     assert name("{{ original_name }}", taken={"Wochenplan"}) == "Wochenplan_2"
+
+
+def test_free_name_keeps_the_folder() -> None:
+    taken = {"a.pdf", "a_2.pdf", "sub/b.pdf"}
+    assert free_name("a.pdf", taken.__contains__) == "a_3.pdf"
+    assert free_name("sub/b.pdf", taken.__contains__) == "sub/b_2.pdf"
+    assert free_name("c.pdf", taken.__contains__) == "c.pdf"
 
 
 def test_name_must_be_plain_file_name_at_run_time() -> None:
@@ -342,6 +349,109 @@ def test_retry_after_failed_send_does_not_upload_again(
         (post,) = s.posts()
         assert post.completed
         assert post.source is PostSource.INGEST
+
+
+def failed_send(workdir: Path, source: FakeSource) -> FakeTelegramClient:
+    """Ingest with a failing sendDocument: the PDF is uploaded, the post stops halfway."""
+    telegram = FakeTelegramClient()
+    telegram.fail_on = "sendDocument"
+    telegram.error = TelegramError("sendDocument", "Bad Gateway", 502)
+    assert run(workdir, source, telegram) == 1
+    return telegram
+
+
+def remove(source: FakeSource, path: str) -> None:
+    (gone,) = [f for f in source.files if f.path == path]
+    del source.files[gone]
+
+
+def test_retry_uploads_again_if_the_upload_was_deleted(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = FakeSource()
+    telegram = failed_send(workdir, source)
+    remove(source, "2026-KW51_Wochenplan.pdf")
+    capsys.readouterr()
+    later = FixedClock(NOW + timedelta(hours=1))
+    assert run(workdir, source, telegram, clock=later) == 0
+    out = capsys.readouterr().out
+    assert (
+        "Wochenplan.pdf: the upload of 2026-12-14 18:00 CET, 2026-KW51_Wochenplan.pdf, is missing"
+        in out
+    )
+    assert "Uploaded Wochenplan.pdf again as 2026-KW51_Wochenplan.pdf" in out
+    assert [f.path for f in source.uploaded] == ["2026-KW51_Wochenplan.pdf"] * 2
+    assert source.files[source.uploaded[-1]] == PDF
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup", "sendMessage", "sendDocument"]
+    with Store(workdir / "state.db") as s:
+        upload = s.last_upload(sha(PDF))
+        assert upload is not None
+        assert upload.path == "2026-KW51_Wochenplan.pdf"
+        assert upload.uploaded_at == (NOW + timedelta(hours=1)).astimezone(UTC)
+        (post,) = s.posts()
+        assert post.completed
+
+
+def test_retry_uploads_with_counter_if_another_file_took_the_name(workdir: Path) -> None:
+    source = FakeSource()
+    telegram = failed_send(workdir, source)
+    remove(source, "2026-KW51_Wochenplan.pdf")
+    source.add("2026-KW51_Wochenplan.pdf", NOW, b"%PDF-1.4 another, longer file")
+    assert run(workdir, source, telegram) == 0
+    assert [f.path for f in source.uploaded] == [
+        "2026-KW51_Wochenplan.pdf",
+        "2026-KW51_Wochenplan_2.pdf",
+    ]
+    with Store(workdir / "state.db") as s:
+        upload = s.last_upload(sha(PDF))
+        assert upload is not None
+        assert upload.path == "2026-KW51_Wochenplan_2.pdf"
+        (post,) = s.posts()
+        assert post.completed
+
+
+def test_retry_uploads_with_counter_if_a_folder_took_the_name(workdir: Path) -> None:
+    source = FakeSource()
+    telegram = failed_send(workdir, source)
+    remove(source, "2026-KW51_Wochenplan.pdf")
+    source.add("2026-KW51_Wochenplan.pdf/inside.pdf", NOW)
+    assert run(workdir, source, telegram) == 0
+    assert source.uploaded[-1].path == "2026-KW51_Wochenplan_2.pdf"
+
+
+def test_retry_dry_run_would_upload_again(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = FakeSource()
+    failed_send(workdir, source)
+    remove(source, "2026-KW51_Wochenplan.pdf")
+    capsys.readouterr()
+    assert run(workdir, source, None, "--dry-run", "--out", str(workdir / "plan")) == 0
+    out = capsys.readouterr().out
+    assert "Dry run: would upload Wochenplan.pdf again as 2026-KW51_Wochenplan.pdf" in out
+    assert len(source.uploaded) == 1
+    with Store(workdir / "state.db") as s:
+        upload = s.last_upload(sha(PDF))
+        assert upload is not None
+        assert upload.uploaded_at == NOW.astimezone(UTC)
+
+
+class ExistsFails(FakeSource):
+    def exists(self, remote_path: str) -> bool:
+        if self.uploaded:
+            raise SourceError("upload: rclone failed with exit code 1: network down")
+        return super().exists(remote_path)
+
+
+def test_failing_existence_check_is_an_upload_failure(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = ExistsFails()
+    telegram = failed_send(workdir, source)
+    capsys.readouterr()
+    assert run(workdir, source, telegram) == 1
+    assert "kita-service: upload failed: upload: rclone failed" in capsys.readouterr().err
+    assert len(source.uploaded) == 1
 
 
 # --- run_ingest, the entry point of the /ingest command ---------------------------------------

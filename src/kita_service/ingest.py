@@ -3,7 +3,9 @@
 `ingest` does the work on a local file: hash it, skip it if a completed post with its SHA-256
 exists, upload it to the base folder under `[ingest] name` (with a counter on a name clash, never
 overwriting), and post it with `post_file` as a post with `source = "ingest"`. The upload is
-recorded, so a retry after a failed post resumes the post without uploading the file again.
+recorded, so a retry after a failed post resumes the post without uploading the file again —
+as long as the recorded upload is still in the folder: if it was deleted or moved (or another
+file took its name), the retry uploads the PDF again.
 A failure leaves it as `StepFailed`: `upload` for everything before the post, else the step of
 `post_file`.
 
@@ -25,7 +27,7 @@ from kita_service.errors import FailedStep, StepFailed, failing_step
 from kita_service.notify import Notifier, report_failure, run_succeeded
 from kita_service.pipeline import FoundFile, Pipeline, PostResult, post_file
 from kita_service.source import Source, sha256_file
-from kita_service.store import PostSource
+from kita_service.store import PostSource, Upload
 from kita_service.templates import Template, check_file_name, ingest_name_values
 
 MAX_COUNTER = 9999
@@ -64,16 +66,36 @@ def target_name(
     `TemplateRenderError` if the template fails or does not give a plain file name.
     """
     values = ingest_name_values(now, timezone, PurePosixPath(file_name).name)
-    name = check_file_name(template.render(values), template.where)
+    return free_name(check_file_name(template.render(values), template.where), exists)
+
+
+def free_name(name: str, exists: Callable[[str], bool]) -> str:
+    """`name` if `exists(name)` is false, else the first free `name` with `_2`, `_3`, … before
+    the extension (in the same folder)."""
     if not exists(name):
         return name
     path = PurePosixPath(name)
-    stem, suffix = (path.stem, path.suffix) if path.stem else (name, "")
+    stem, suffix = (path.stem, path.suffix) if path.stem else (path.name, "")
+    folder = "" if str(path.parent) == "." else f"{path.parent}/"
     for n in range(2, MAX_COUNTER + 1):
-        candidate = f"{stem}_{n}{suffix}"
+        candidate = f"{folder}{stem}_{n}{suffix}"
         if not exists(candidate):
             return candidate
     raise RuntimeError(f"no free name for {name}: {stem}_2{suffix} to _{MAX_COUNTER} all exist")
+
+
+def still_uploaded(source: Source, upload: Upload, size: int) -> bool:
+    """Whether the recorded `upload` is still in the folder: a file at its path (ignoring
+    upper/lower case) with the PDF's `size`. False if it was deleted or moved, or if a folder or
+    a file of another size took its name. `SourceError` if the remote cannot be asked."""
+    if not source.exists(upload.path):
+        return False
+    path = PurePosixPath(upload.path)
+    folder = "" if str(path.parent) == "." else str(path.parent)
+    wanted = upload.path.strip("/").casefold()
+    return any(
+        f.path.strip("/").casefold() == wanted and f.size == size for f in source.list(folder)
+    )
 
 
 def ingest(
@@ -90,9 +112,11 @@ def ingest(
     `pdf`'s own name is the original name of the `[ingest] name` template, so a caller that
     downloads the file stores it under the name it was sent with. A completed post with the
     PDF's SHA-256 → nothing is uploaded or sent (unless `force`). An upload recorded for it by
-    an earlier attempt → not uploaded again (unless `force`), the post is resumed. In a dry run
-    (`p.client is None`) the name is resolved against the current listing and the post is
-    planned, but nothing is uploaded, sent or recorded.
+    an earlier attempt and still in the folder → not uploaded again (unless `force`), the post
+    is resumed; gone from the folder → uploaded again, to the recorded name if it is free,
+    else with a counter, and recorded as a new upload. In a dry run (`p.client is None`) the
+    name is resolved against the current listing and the post is planned, but nothing is
+    uploaded, sent or recorded.
     """
     store = p.store
     with failing_step(FailedStep.UPLOAD):
@@ -106,21 +130,32 @@ def ingest(
         return IngestResult(None, False, PostResult(file, completed, sent=False))
     with failing_step(FailedStep.UPLOAD):
         earlier = None if force else store.last_upload(sha256)
-        if earlier is not None:
+        if earlier is not None and still_uploaded(source, earlier, pdf.stat().st_size):
             target, uploaded = earlier.path, False
             verb = "would use" if p.dry_run else "using"
             p.echo(f"{p.prefix}{pdf}: {verb} the upload of {p.when(earlier.uploaded_at)}, {target}")
         else:
-            config = p.config
-            now = p.clock.now()
-            target = target_name(config.ingest.name, pdf.name, now, config.timezone, source.exists)
+            if earlier is None:
+                config = p.config
+                now = p.clock.now()
+                target = target_name(
+                    config.ingest.name, pdf.name, now, config.timezone, source.exists
+                )
+                again = ""
+            else:
+                p.echo(
+                    f"{p.prefix}{pdf}: the upload of {p.when(earlier.uploaded_at)}, "
+                    f"{earlier.path}, is missing"
+                )
+                target = free_name(earlier.path, source.exists)
+                again = " again"
             uploaded = True
             if p.dry_run:
-                p.echo(f"Dry run: would upload {pdf} as {target}")
+                p.echo(f"Dry run: would upload {pdf}{again} as {target}")
             else:
                 source.upload(pdf, target)
                 store.record_upload(sha256, target, p.clock.now())
-                p.echo(f"Uploaded {pdf} as {target}")
+                p.echo(f"Uploaded {pdf}{again} as {target}")
     result = post_file(
         p, FoundFile(pdf, sha256), out, note=note, force=force, source=PostSource.INGEST
     )
@@ -153,4 +188,12 @@ def run_ingest(
     return result
 
 
-__all__ = ["MAX_COUNTER", "IngestResult", "ingest", "run_ingest", "target_name"]
+__all__ = [
+    "MAX_COUNTER",
+    "IngestResult",
+    "free_name",
+    "ingest",
+    "run_ingest",
+    "still_uploaded",
+    "target_name",
+]
