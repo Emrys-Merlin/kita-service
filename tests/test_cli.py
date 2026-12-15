@@ -12,6 +12,7 @@ from PIL import Image
 from kita_service import pipeline
 from kita_service.cli import main
 from kita_service.clock import FixedClock
+from kita_service.config import BOT_TEXTS, DEFAULT_BOT_HELP
 from kita_service.render import RenderError
 from kita_service.source import RcloneSource, RemoteFiles, SourceError
 from kita_service.telegram import FakeTelegramClient, TelegramError
@@ -553,6 +554,52 @@ def test_check_config_empty_message(workdir: Path, capsys: pytest.CaptureFixture
     (workdir / "config.toml").write_text('[message]\ntemplate = ""\n')
     assert main(["check-config"], {}, None, None, CLOCK) == 0
     assert "Message (example values):\n  (empty)\n" in capsys.readouterr().out
+
+
+def test_check_config_text_previews(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert (
+        "errors.template (example values):\n"
+        "  ⚠️ kita-service: fetch failed — list: rclone failed with exit code 3: "
+        "directory not found\n"
+    ) in out
+    assert "notices.nothing_new (example values):\n  Diese Woche keine neue PDF gefunden.\n" in out
+    for key in BOT_TEXTS:
+        assert f"bot.{key} (example values):\n" in out
+    # The help text is printed in full, blank lines kept.
+    help_text = "\n".join(f"  {line}" if line else "" for line in DEFAULT_BOT_HELP.splitlines())
+    assert f"bot.help (example values):\n{help_text}\n" in out
+    assert "bot.check_asked (example values):\n  2 neue Dateien gefunden." in out
+    assert "bot.note_question (example values):\n  Neue Datei: Wochenplan KW51 (4 Seiten)." in out
+    assert "bot.note_reminder (example values):\n  " in out
+    assert "in 6 Stunden gesendet.\n" in out
+    assert "bot.check_started (example values):\n  Suche nach neuen Dateien …\n" in out
+
+
+def test_check_config_empty_text_previews(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (workdir / "config.toml").write_text(
+        '[errors]\ntemplate = ""\n[notices]\nnothing_new = "{% if false %}x{% endif %}"\n'
+        '[bot]\nreceived = ""\n'
+    )
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert "errors.template (example values):\n  (empty)\n" in out
+    assert "notices.nothing_new (example values):\n  (empty)\n" in out
+    assert "bot.received (example values):\n  (empty)\n" in out
+
+
+def test_check_config_bot_off_no_bot_texts(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (workdir / "config.toml").write_text("[bot]\nenabled = false\n")
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert "bot." not in out
+    assert "errors.template (example values):" in out
+    assert "notices.nothing_new (example values):" in out
 
 
 @pytest.mark.parametrize(
