@@ -1,0 +1,44 @@
+# kita-service: the weekly check and the Telegram bot. Becomes kita-service.service.
+# Install: docs/tutorials/first-deployment.md in the repository.
+
+[Unit]
+Description=kita-service (weekly group post helper)
+
+[Container]
+ContainerName=kita-service
+# The major tag: auto-update follows 0.x releases but never pulls a breaking major release.
+# Going live (1.0.0) means changing this to :1 by hand.
+Image=ghcr.io/emrys-merlin/kita-service:0
+AutoUpdate=registry
+# TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, KITA_RCLONE_REMOTE, KITA_RCLONE_PATH, optionally
+# KITA_LOG_LEVEL / KITA_HEALTH_PORT.
+EnvironmentFile=%h/kita-service/kita-service.env
+# config.toml, read-only. The image sets KITA_CONFIG=/config/config.toml.
+Volume=%h/kita-service/config:/config:ro
+# The state database (KITA_DB=/data/kita-service.db), the work folder (KITA_WORK_DIR=/data/work)
+# and rclone.conf (RCLONE_CONFIG=/data/rclone.conf). Writable: rclone rewrites rclone.conf when
+# it refreshes the pCloud token.
+Volume=kita-service-data.volume:/data
+# Opt-in: publish the health endpoint (GET /health, port 8081) for an external monitor, on one
+# host address only (127.0.0.1, or an address in a private network or VPN). Not needed for the
+# health check below, which runs inside the container.
+#PublishPort=127.0.0.1:8081:8081
+# Podman's health check asks the service itself (GET /health on KITA_HEALTH_PORT).
+HealthCmd=kita-service health
+HealthInterval=30s
+HealthTimeout=15s
+HealthRetries=3
+# The first tick runs right after the start; a weekly check in it may take a while.
+HealthStartPeriod=2m
+# The unit counts as started only once the service is healthy (the start waits up to
+# TimeoutStartSec). So `podman auto-update` also rolls back an image that runs but cannot work.
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=10
+# Covers pulling the image and waiting for the first healthy check.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
