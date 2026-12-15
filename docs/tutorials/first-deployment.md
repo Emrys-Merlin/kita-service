@@ -183,8 +183,8 @@ and `config.example.toml` over by hand):
 ```bash
 git clone https://github.com/Emrys-Merlin/kita-service.git ~/kita-service-src
 mkdir -p ~/.config/containers/systemd ~/kita-service/config
-cp ~/kita-service-src/deploy/quadlet/*.container ~/kita-service-src/deploy/quadlet/*.volume \
-   ~/.config/containers/systemd/
+cp ~/kita-service-src/deploy/quadlet/kita-service.container \
+   ~/kita-service-src/deploy/quadlet/kita-service-data.volume ~/.config/containers/systemd/
 cp ~/kita-service-src/deploy/quadlet/kita-service.env.example ~/kita-service/kita-service.env
 cp ~/kita-service-src/config.example.toml ~/kita-service/config/config.toml
 chmod 600 ~/kita-service/kita-service.env
@@ -485,7 +485,8 @@ a PDF from the phone.
   with all of the bot's answers.
 - Everyday operation: [upgrade](../how-to/operate/upgrade.md),
   [roll back](../how-to/operate/rollback.md),
-  [change the config](../how-to/operate/change-config.md), and
+  [change the config](../how-to/operate/change-config.md),
+  [back up the data volume every day](../how-to/operate/backup.md), and
   [troubleshoot](../how-to/operate/troubleshoot.md) when a message in the chat says something
   failed.
 - How a week runs, with the questions for a note, catch-up and the "nothing new" notice:

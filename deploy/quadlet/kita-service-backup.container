@@ -1,0 +1,31 @@
+# kita-service's daily backup: a snapshot of the state database, rclone.conf (with the pCloud
+# token) and the files of open questions, into a new dated folder in ~/kita-service/backups.
+# Becomes kita-service-backup.service, a one-shot job that kita-service-backup.timer starts.
+# Install and restore: docs/how-to/operate/backup.md in the repository.
+
+[Unit]
+Description=kita-service backup (state database and rclone.conf)
+
+[Container]
+ContainerName=kita-service-backup
+# The same image as kita-service.container.
+Image=ghcr.io/emrys-merlin/kita-service:0
+# Root inside a rootless container is the host user outside: the backups on the host belong to
+# that user (and only they can read them), and root can read the files of the image's user on the
+# volume.
+User=0
+# --keep: how many backups to keep, the new one included; older ones are deleted.
+Exec=backup /backup --keep 14
+# Read-only: the backup never changes the live data. SQLite's online backup takes a consistent
+# snapshot while kita-service keeps running.
+Volume=kita-service-data.volume:/data:ro
+Volume=%h/kita-service/backups:/backup
+# No network needed.
+Network=none
+
+[Service]
+Type=oneshot
+# The folder must exist before the container starts; the backup makes it private (mode 700).
+ExecStartPre=mkdir -p %h/kita-service/backups
+# Covers pulling the image if it is not there yet.
+TimeoutStartSec=900

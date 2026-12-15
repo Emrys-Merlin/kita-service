@@ -51,7 +51,9 @@ A major release (`1.0.0`) is never pulled automatically.
     Image=ghcr.io/emrys-merlin/kita-service:1
     ```
 
-    The repo's copy of the unit gets the same change in the going-live PR.
+    The repo's copy of the unit gets the same change in the going-live PR. If the
+    [daily backup](backup.md) is on, change `Image=` in `kita-service-backup.container` the
+    same way.
 
 3. Reload and restart:
 
@@ -69,11 +71,14 @@ When a release changes the files in `deploy/quadlet/`:
 
 ```bash
 git -C ~/kita-service-src pull
-cp ~/kita-service-src/deploy/quadlet/*.container ~/kita-service-src/deploy/quadlet/*.volume \
-   ~/.config/containers/systemd/
+cp ~/kita-service-src/deploy/quadlet/kita-service.container \
+   ~/kita-service-src/deploy/quadlet/kita-service-data.volume ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user restart kita-service
 ```
+
+With the [daily backup](backup.md) on, copy its two units as well, as in
+[Turn on the daily backup](backup.md#turn-on-the-daily-backup).
 
 This overwrites local edits to the units, e.g. a pinned `Image=` from a [rollback](rollback.md)
 or an uncommented `PublishPort=`; make them again afterwards. When a release notes a new
