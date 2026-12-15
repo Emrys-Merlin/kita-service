@@ -14,7 +14,8 @@ The store holds
 - the **error notifications**: every error message sent to the chat, so the same error is not
   sent again in the same ISO week until a run succeeds;
 - the **uploads**: every ingested PDF uploaded to the base folder, so retrying an ingest whose
-  post failed does not upload the same file a second time.
+  post failed does not upload the same file a second time;
+- the **Telegram updates**: every update the bot handled, so a restart never handles one twice.
 
 Every moment is stored as ISO 8601 text in UTC, so text order is time order. The schema is
 described in `docs/reference/state-database.md`; a test keeps the two in step.
@@ -209,6 +210,13 @@ _MIGRATIONS: tuple[str, ...] = (
         uploaded_at TEXT NOT NULL
     );
     CREATE INDEX uploads_sha256 ON uploads (sha256);
+    """,
+    """
+    CREATE TABLE telegram_updates (
+        update_id  INTEGER PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        handled_at TEXT NOT NULL
+    );
     """,
 )
 
@@ -528,6 +536,22 @@ class Store:
             return None
         upload_id, sha256, path, uploaded_at = row
         return Upload(upload_id, sha256, path, datetime.fromisoformat(uploaded_at))
+
+    # Telegram updates
+
+    def last_update_id(self) -> int | None:
+        """The highest update id the bot handled, if any."""
+        row = self._conn.execute("SELECT MAX(update_id) FROM telegram_updates").fetchone()
+        return None if row is None else row[0]
+
+    def record_update(self, update_id: int, kind: str, at: datetime) -> None:
+        """Record that the bot handled the update `update_id` (of `kind`) at `at`. Recording the
+        same update again changes nothing."""
+        self._conn.execute(
+            "INSERT INTO telegram_updates (update_id, kind, handled_at) VALUES (?, ?, ?)"
+            " ON CONFLICT DO NOTHING",
+            (update_id, kind, _utc(at)),
+        )
 
     # Error notifications
 

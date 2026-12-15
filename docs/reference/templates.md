@@ -12,6 +12,7 @@ so they can change without a release:
 | [`errors.template`](configuration.md#errors) | The message sent to the chat when a step fails. | the [time variables](#variables), `step` and `error` |
 | [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
 | [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
+| [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
 
 Each template allows its own set of variables, drawn from the one table [below](#variables); a
 variable outside a template's set is a configuration error.
@@ -53,8 +54,8 @@ a configuration error (exit code 2) that names the key, for example `message.tem
 - the template has a syntax error (`{{ date `; the message names the line),
 - it uses a variable that this template does not allow (a typo such as `{{ datum }}`), or
 - rendering it with the [example values](#variables) fails, or gives a text longer than the
-  template allows: 1024 characters for `message.template`, 4096 for `errors.template` and
-  `notices.nothing_new`; `ingest.name` must give a plain file name (not empty, no `/`, not `.`
+  template allows: 1024 characters for `message.template`, 4096 for `errors.template`,
+  `notices.nothing_new` and the `bot.*` answers; `ingest.name` must give a plain file name (not empty, no `/`, not `.`
   or `..`).
 
 A template that passes these checks can still fail on real values (a long file name, a branch of
@@ -89,7 +90,7 @@ the *shared variables*:
 |---|---|---|---|
 | `file_name` | text | The PDF's file name without the extension. Tells several posts in one week apart. | `Wochenplan KW51` |
 | `pages` | number | The PDF's page count. | `4` |
-| `note` | text | A short text the operator gives with the PDF: `/ingest <text>` ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) or [`kita-service ingest --note TEXT`](cli.md#ingest). Empty when none is given, and for now always empty for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
+| `note` | text | A short text the operator gives with the PDF: [`/ingest <text>`](cli.md#ingest-command) or [`kita-service ingest --note TEXT`](cli.md#ingest). Empty when none is given, and for now always empty for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
 
 The stamp's text gets two more:
 

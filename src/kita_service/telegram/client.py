@@ -1,8 +1,12 @@
 """The Telegram client interface and its Bot API implementation (plain HTTPS with httpx).
 
-The bot token is part of every request URL (`/bot<token>/<method>`). It must never reach a log
-record or an exception message: the `httpx`/`httpcore` loggers are kept at WARNING (httpx logs
-each request URL at INFO), and every error message is built here, without the URL.
+The bot token is part of every request URL (`/bot<token>/<method>`, and `/file/bot<token>/<path>`
+for a download). It must never reach a log record or an exception message: the
+`httpx`/`httpcore` loggers are kept at WARNING (httpx logs each request URL at INFO), and every
+error message is built here, without the URL.
+
+A `BotApiClient` is not meant to be used from two threads at once: the service gives the bot's
+poller its own client, next to the one the pipeline sends the posts with.
 """
 
 import json
@@ -13,9 +17,15 @@ from typing import Any, Protocol
 
 import httpx
 
+from kita_service.telegram.updates import Update, parse_update
+
 API_BASE = "https://api.telegram.org"
 DEFAULT_TIMEOUT = 120.0
 """Seconds per request: uploads of up to 50 MB over a slow line take a while."""
+POLL_MARGIN = 10.0
+"""Seconds a `getUpdates` request may take beyond its long-poll timeout before httpx gives up."""
+DOWNLOAD_METHOD = "download"
+"""The method name in a `TelegramError` of the file download itself (after `getFile`)."""
 
 _HTTP_LOGGERS = ("httpx", "httpcore")
 
@@ -61,6 +71,21 @@ class TelegramClient(Protocol):
 
     def send_message(self, chat_id: str, text: str, reply_to: int | None = None) -> int:
         """Send a plain text message; with `reply_to`, as an answer to that message id."""
+        ...
+
+    def get_updates(
+        self, offset: int | None, timeout: int, allowed_updates: Sequence[str] = ("message",)
+    ) -> list[Update]:
+        """Long-poll for updates from `offset` on (which acknowledges every earlier one), waiting
+        up to `timeout` seconds for one to arrive. Returns an empty list if none did."""
+        ...
+
+    def download_file(self, file_id: str, dest: Path) -> Path:
+        """Download the file `file_id` (at most 20 MB, the Bot API's limit) to `dest`."""
+        ...
+
+    def set_my_commands(self, commands: Sequence[tuple[str, str]]) -> None:
+        """Set the bot's command menu: (command without `/`, description) pairs."""
         ...
 
 
@@ -124,14 +149,63 @@ class BotApiClient:
         result = self._call("sendMessage", data)
         return _message_id(result, "sendMessage")
 
+    def get_updates(
+        self, offset: int | None, timeout: int, allowed_updates: Sequence[str] = ("message",)
+    ) -> list[Update]:
+        data = {"timeout": str(timeout), "allowed_updates": json.dumps(list(allowed_updates))}
+        if offset is not None:
+            data["offset"] = str(offset)
+        result = self._call("getUpdates", data, timeout=timeout + POLL_MARGIN)
+        if not isinstance(result, list):
+            raise TelegramError("getUpdates", "unexpected result, not a list of updates")
+        updates = [parse_update(item) for item in result if isinstance(item, dict)]
+        return [update for update in updates if update is not None]
+
+    def download_file(self, file_id: str, dest: Path) -> Path:
+        result = self._call("getFile", {"file_id": file_id})
+        file_path = result.get("file_path") if isinstance(result, dict) else None
+        if not isinstance(file_path, str) or not file_path:
+            # Telegram leaves the path out for a file over its download limit.
+            raise TelegramError("getFile", "no file_path: the file cannot be downloaded")
+        part = dest.with_name(f"{dest.name}.part")
+        try:
+            with self._http.stream("GET", f"/file/bot{self._token}/{file_path}") as response:
+                if response.status_code != 200:
+                    raise TelegramError(
+                        DOWNLOAD_METHOD, f"HTTP {response.status_code}", response.status_code
+                    )
+                with part.open("wb") as out:
+                    for chunk in response.iter_bytes():
+                        out.write(chunk)
+        except httpx.HTTPError as e:
+            part.unlink(missing_ok=True)
+            reason = self._redact(str(e) or type(e).__name__)
+            raise TelegramError(DOWNLOAD_METHOD, f"request failed: {reason}") from None
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        part.replace(dest)
+        return dest
+
+    def set_my_commands(self, commands: Sequence[tuple[str, str]]) -> None:
+        listed = [{"command": name, "description": text} for name, text in commands]
+        self._call("setMyCommands", {"commands": json.dumps(listed, ensure_ascii=False)})
+
     def _call(
         self,
         method: str,
         data: Mapping[str, str],
         files: Mapping[str, tuple[str, bytes, str]] | None = None,
+        *,
+        timeout: float | None = None,
     ) -> Any:
         try:
-            response = self._http.post(f"/bot{self._token}/{method}", data=data, files=files)
+            response = self._http.post(
+                f"/bot{self._token}/{method}",
+                data=data,
+                files=files,
+                timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout,
+            )
         except httpx.HTTPError as e:
             # httpx messages normally carry no URL, but redact anyway; `from None` keeps the
             # original exception (and its request URL) out of the traceback.
@@ -192,6 +266,8 @@ def _message_id(message: object, method: str) -> int:
 
 __all__ = [
     "API_BASE",
+    "DOWNLOAD_METHOD",
+    "POLL_MARGIN",
     "BotApiClient",
     "TelegramClient",
     "TelegramError",

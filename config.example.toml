@@ -85,3 +85,28 @@ catch_up = "48h"
 retry_interval = "30m"
 # How often the service looks at what is due (1s to 1h).
 tick = "60s"
+
+[bot]
+# While `kita-service run` runs, the bot reads the chat (TELEGRAM_CHAT_ID) for commands: a PDF
+# sent with the caption /ingest is uploaded to the base folder and posted back at once. It
+# answers nobody else. false: the bot reads nothing, `run` only does the weekly check.
+enabled = true
+# How long one request for new messages waits for one to arrive (long polling), 1s to 5m. The
+# health endpoint reports the service down when polling has failed for 3 times this (at least 1m).
+poll_timeout = "50s"
+# The bot's answers, Jinja2 templates with the time variables. An empty text sends nothing.
+# The answer to /start and /help.
+help = """
+Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner ab und schicke dir den Beitrag zum Weiterleiten zurück.
+
+/ingest Sommerfest – hängt den Text an die Nachricht an.
+/ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
+Du kannst auch mit /ingest auf eine PDF im Chat antworten."""
+# The first answer to /ingest with a PDF, before the upload.
+received = "PDF erhalten, wird hochgeladen …"
+# The answer when the PDF was already posted; here the time variables are those of that post.
+already_sent = "Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."
+# The answer to /ingest without a PDF (no file, or a file that is not a PDF).
+not_a_pdf = "Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."
+# The answer to /ingest with a file over 20 MB, the most a bot may download.
+too_large = "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."

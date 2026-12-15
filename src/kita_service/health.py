@@ -9,9 +9,14 @@ The service is **down** while
 - **starting**: the loop has not started its first tick yet;
 - **stale loop**: no tick has finished for more than `STALE_TICKS` × the tick interval, and no
   tick is in progress for less than `BUSY_LIMIT` (a check that posts several files may take a
-  while).
+  while);
+- **stale poller** (while the bot is on): no `getUpdates` request has succeeded for more than
+  `STALE_POLLS` × the poll timeout (at least `POLL_MIN_LIMIT`), and the bot is not handling
+  updates for less than `BUSY_LIMIT`. A broken bot token makes every poll fail, so an image
+  that cannot read the chat is rolled back.
 
-A weekly check that failed or was missed is only a **warning**: an rclone or Telegram hiccup must
+A weekly check that failed or was missed, a poll that failed only briefly, and a failed
+`/ingest` are only **warnings** or not reported at all: an rclone or Telegram hiccup must
 not make `podman auto-update` roll back a working image. The answer holds no personal data: ISO
 weeks, moments, step names and counts only — no file names, no error texts.
 """
@@ -36,6 +41,10 @@ PATH = "/health"
 # A request that is not complete by then is dropped.
 REQUEST_TIMEOUT = timedelta(seconds=5)
 STARTING = "starting"
+# The poller is stale after this many poll timeouts without a successful poll …
+STALE_POLLS = 3
+# … but never sooner than this.
+POLL_MIN_LIMIT = timedelta(minutes=1)
 
 
 @dataclass(frozen=True)
@@ -81,10 +90,19 @@ class HealthState:
     """A tick in progress."""
     last_check: CheckOutcome | None = None
     warnings: list[str] = field(default_factory=list)
+    poll_timeout: timedelta | None = None
+    """The bot's long-poll timeout; None while the bot is off (then the poller is not checked)."""
+    last_poll: datetime | None = None
+    """The end of the last successful `getUpdates` request."""
+    poll_failing_since: datetime | None = None
+    """The first of the polls that failed since the last successful one."""
+    handling_since: datetime | None = None
+    """The bot is handling updates (an `/ingest`) since then."""
 
     def start(self, now: datetime) -> None:
         self.started = now
         self.last_tick = self.tick_started = None
+        self.last_poll = self.poll_failing_since = self.handling_since = None
 
     def start_tick(self, now: datetime) -> None:
         self.tick_started = now
@@ -98,6 +116,20 @@ class HealthState:
     def record_check(self, outcome: CheckOutcome) -> None:
         self.last_check = outcome
 
+    def record_poll(self, now: datetime, *, ok: bool) -> None:
+        """A `getUpdates` request ended; `ok` False if it failed."""
+        if ok:
+            self.last_poll = now
+            self.poll_failing_since = None
+        elif self.poll_failing_since is None:
+            self.poll_failing_since = now
+
+    def start_handling(self, now: datetime) -> None:
+        self.handling_since = now
+
+    def end_handling(self) -> None:
+        self.handling_since = None
+
 
 @dataclass(frozen=True)
 class Health:
@@ -107,6 +139,7 @@ class Health:
     warnings: list[str]
     last_tick: datetime | None = None
     last_check: CheckOutcome | None = None
+    last_poll: datetime | None = None
 
     @property
     def up(self) -> bool:
@@ -122,6 +155,7 @@ class Health:
             "version": kita_service.__version__,
             "last_tick": _iso(self.last_tick),
             "last_check": None if self.last_check is None else self.last_check.body(),
+            "last_poll": _iso(self.last_poll),
             "reasons": self.reasons,
             "warnings": self.warnings,
         }
@@ -145,7 +179,29 @@ def check(state: HealthState, now: datetime) -> Health:
             reasons.append(STARTING)
     elif now - state.last_tick > limit:
         reasons.append(f"last tick finished {_ago(state.last_tick, now)}")
-    return Health(reasons, warnings, state.last_tick, state.last_check)
+    _check_poller(state, now, reasons, warnings)
+    return Health(reasons, warnings, state.last_tick, state.last_check, state.last_poll)
+
+
+def _check_poller(
+    state: HealthState, now: datetime, reasons: list[str], warnings: list[str]
+) -> None:
+    """Add the poller's reason to be down, or its warning; nothing while the bot is off."""
+    if state.poll_timeout is None or state.started is None:
+        return
+    limit = max(STALE_POLLS * state.poll_timeout, POLL_MIN_LIMIT)
+    handling = state.handling_since
+    if handling is not None and now - handling <= BUSY_LIMIT:
+        return
+    last = state.last_poll
+    if last is None and now - state.started > limit:
+        reasons.append(f"no successful Telegram poll since the start {_ago(state.started, now)}")
+    elif last is not None and now - last > limit:
+        reasons.append(f"last successful Telegram poll {_ago(last, now)}")
+    elif state.poll_failing_since is not None:
+        warnings.append(
+            f"polling Telegram fails since {_ago(state.poll_failing_since, now)}; retrying"
+        )
 
 
 # --- HTTP ---------------------------------------------------------------------------------------
@@ -236,6 +292,8 @@ def _ago(moment: datetime, now: datetime) -> str:
 __all__ = [
     "BUSY_LIMIT",
     "PATH",
+    "POLL_MIN_LIMIT",
+    "STALE_POLLS",
     "STALE_TICKS",
     "STARTING",
     "CheckOutcome",

@@ -44,6 +44,13 @@ names the key (for example `render.dpii`).
 | `schedule.catch_up` | `"48h"` | a [duration](#durations), more than 0 and less than 7 days | How long after the scheduled time a check that has not completed is still run. |
 | `schedule.retry_interval` | `"30m"` | a [duration](#durations), more than 0 | How long after a failed attempt the check is tried again. |
 | `schedule.tick` | `"60s"` | a [duration](#durations), 1s–1h | How often the service looks at what is due. |
+| `bot.enabled` | `true` | `true` or `false` | Read the chat for [commands](cli.md#bot-commands) while `run` runs, see [Bot](#bot). |
+| `bot.poll_timeout` | `"50s"` | a [duration](#durations), 1s–5m | How long one request for new messages waits (long polling). |
+| `bot.help` | *(German usage text, see the example file)* | a [template](templates.md), at most 4096 characters rendered | The answer to `/help` and `/start`. |
+| `bot.received` | `"PDF erhalten, wird hochgeladen …"` | the same | The first answer to `/ingest` with a PDF. |
+| `bot.already_sent` | `"Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."` | the same | The answer when the PDF was posted before. |
+| `bot.not_a_pdf` | `"Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."` | the same | The answer to `/ingest` without a PDF. |
+| `bot.too_large` | `"Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."` | the same | The answer to `/ingest` with a file over 20 MB. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -150,8 +157,8 @@ template turns the notice off. When it is sent is described in
 
 ### Ingest
 
-A PDF the operator sends in — with [`kita-service ingest`](cli.md#ingest), or `/ingest` in the
-chat ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) — is uploaded **directly into
+A PDF the operator sends in — with [`kita-service ingest`](cli.md#ingest), or
+[`/ingest`](cli.md#ingest-command) in the chat — is uploaded **directly into
 the base folder** (`KITA_RCLONE_PATH` on `KITA_RCLONE_REMOTE`, no subfolder) and posted at once.
 
 - **Name.** `ingest.name` is a [Jinja2 template](templates.md) with the
@@ -211,10 +218,43 @@ the base folder** (`KITA_RCLONE_PATH` on `KITA_RCLONE_REMOTE`, no subfolder) and
 `source.max_age_days` (when not 0) is shorter than one week plus `schedule.catch_up`: a file
 uploaded right after one check could then be too old for the next one.
 
+### Bot
+
+While [`kita-service run`](cli.md#run) runs, the bot reads the chat for
+[commands](cli.md#bot-commands): `/ingest` with a PDF, `/help`. `bot.enabled = false` turns it
+off entirely: `run` then asks Telegram for nothing and only does the weekly check.
+
+- **Polling.** The bot asks Telegram for new messages with long polling (`getUpdates`): each
+  request waits up to `bot.poll_timeout` for a message and returns at once when one arrives, so
+  answers come within a second or two; no port is opened. A failed request is logged and
+  retried after 5 s, then 10 s, 20 s, … up to 5 minutes (longer if Telegram asks for it with
+  `429`); a successful one starts over at 5 s. Polling that fails for longer than 3 ×
+  `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
+  report the service down; a failed `/ingest` does not.
+- **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf` and
+  `bot.too_large` are the bot's answers, [Jinja2 templates](templates.md) with the
+  [time variables](templates.md#variables), checked when the config loads. In
+  `bot.already_sent` the time variables are those of the moment the earlier post completed, so
+  `{{ date }}` is the day it was sent; in the others they are the current time. An empty text
+  sends no answer. Error messages use [`errors.template`](#errors) instead.
+- **German by default.** The defaults are German, like the operator's chat; change them freely.
+  The default `bot.help` is
+
+    ```text
+    Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner ab und schicke dir den Beitrag zum Weiterleiten zurück.
+
+    /ingest Sommerfest – hängt den Text an die Nachricht an.
+    /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
+    Du kannst auch mit /ingest auf eine PDF im Chat antworten.
+    ```
+
+- **Command menu.** The descriptions in the chat's command menu (`/ingest`: "PDF hochladen und
+  als Beitrag zurückschicken", `/help`: "Kurze Anleitung") are fixed.
+
 ### Durations
 
-`schedule.catch_up`, `schedule.retry_interval` and `schedule.tick` are durations: whole numbers,
-each followed by a unit — `d` (days), `h` (hours), `m` (minutes), `s` (seconds) — written
+`schedule.catch_up`, `schedule.retry_interval`, `schedule.tick` and `bot.poll_timeout` are
+durations: whole numbers, each followed by a unit — `d` (days), `h` (hours), `m` (minutes), `s` (seconds) — written
 together without spaces: `"48h"`, `"30m"`, `"60s"`, `"1d12h"`, `"1h30m"`.
 
 Each later issue adds its own keys here.
@@ -284,3 +324,15 @@ not just the one that failed:
 Pages are not resized to fit; lower [`render.dpi`](#config-file) instead. An error from Telegram
 (for example `429 Too Many Requests`, with its `retry after N s`) fails the run with exit code 1;
 messages sent before it stay sent.
+
+The [bot](#bot) reads with these calls:
+
+| Call | When |
+|---|---|
+| `setMyCommands` | Once at the start of `run`: the command menu. |
+| `getUpdates` | Continuously, with `timeout` = [`bot.poll_timeout`](#bot), `allowed_updates` = `["message"]` and `offset` = the update after the last handled one. The request may take 10 s longer than the timeout before it counts as failed. |
+| `getFile`, then a download from `api.telegram.org/file/bot…/PATH` | For each `/ingest` with a PDF of at most 20 MB. |
+| `sendMessage` | For each answer, as a reply to the command. |
+
+The bot uses a connection of its own, so a long poll never waits for a post being sent, or the
+other way round. The bot token is part of every URL and appears in no log line or error message.
