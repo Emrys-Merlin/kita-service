@@ -3,8 +3,8 @@
 **Tutorial** — a lesson that takes you from start to finish.
 
 In this tutorial we take a machine with podman to a running kita-service: we create its Telegram
-bot, connect it to pCloud, install its systemd units, look at a dry run, and finally get the first
-post in Telegram.
+bot, connect it to pCloud, install its systemd units, look at a dry run, get the first post in
+Telegram, and send the bot a PDF from the phone.
 
 Every step says what to type and what you should see. Allow about 45 minutes.
 
@@ -25,7 +25,9 @@ Every step says what to type and what you should see. Allow about 45 minutes.
 ## What we are building
 
 At the end, one rootless podman container, `kita-service`, runs as your user. It checks the pCloud
-folder once a week and sends every new PDF to your Telegram chat as one post.
+folder once a week, asks you in your Telegram chat for a short note about every new PDF, and then
+sends that PDF to the chat as one post. Its bot also takes a PDF you send it from the phone
+(`/ingest`), and checks the folder at once when you ask it to (`/check`).
 
 - **Quadlet.** We do not type long `podman run` commands for the service. We copy two short unit
   files into `~/.config/containers/systemd/`, and systemd turns them into services. So we start
@@ -84,13 +86,11 @@ If `result` is empty (`[]`), send the bot another message and ask again.
 
 !!! note "The bot answers only this chat"
 
-    kita-service sends its posts and error messages to this chat ID, and acts only on messages
-    from it: once the bot understands `/ingest`
-    ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)), it ignores everyone else
-    without answering.
+    kita-service sends its posts, questions and error messages to this chat ID, and acts only on
+    messages from it: it ignores everyone else without answering.
 
     Reading `getUpdates` by hand, as above, works only while the service is not running. Once it
-    polls the bot for `/ingest`, it takes the updates itself, and Telegram refuses a second
+    runs, it polls the bot for your commands and answers itself, and Telegram refuses a second
     reader (`409 Conflict`).
 
 ## 2. Connect pCloud
@@ -210,7 +210,8 @@ quotes, no spaces around `=`. Every variable is described in the
 [configuration reference](../reference/configuration.md#environment-variables).
 
 We keep `config.toml` as it is for now. Its defaults: the weekly check runs on **Sunday at
-18:00** (Europe/Berlin), the post's text is the calendar week (`KW 50/2026`), and the page images
+18:00** (Europe/Berlin), it asks for a note about each new PDF before posting it, the post's text
+is the calendar week (`KW 50/2026`, followed by the note if you give one), and the page images
 are not stamped. Everything in it is described in the
 [configuration reference](../reference/configuration.md#config-file); you can change it later
 ([Change the config](../how-to/operate/change-config.md)).
@@ -228,7 +229,9 @@ It ends like this (with your folder and today's dates):
 Source: files matching '*.pdf' in pcloud:Documents/Newsletter, modified since 2026-11-29 10:05 CET (14 day(s))
 …
 Telegram: page images, then the PDF; bot and chat set
+Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
+Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
 Log level: INFO
@@ -252,9 +255,10 @@ it is not running yet. (Units made by Quadlet cannot be `enable`d; the `[Install
 
 ## 4. Look at a dry run
 
-Before kita-service posts anything, let us see what it would post. **The first check posts every
-PDF in the folder that was modified within the last 14 days** (`source.max_age_days`), one post
-each, oldest first — not only the newest one.
+Before kita-service posts anything, let us see what it would post. **The first check takes every
+PDF in the folder that was modified within the last 14 days**
+([`source.max_age_days`](../reference/configuration.md#file-selection)), one post each, oldest
+first — not only the newest one.
 
 A dry run does everything except sending: it fetches the files, renders their pages and writes
 the result to a folder, and it records nothing. We run it in a throwaway container with the same
@@ -284,7 +288,12 @@ Dry run: plan (/data/dry-run/KW49/plan.txt):
 Dry run: KW49.pdf: would post
 …
 Dry run: KW50.pdf: would post
+Dry run: KW49.pdf: would ask for a note first (in run's folder check; once posts without asking)
+Dry run: KW50.pdf: would ask for a note first (in run's folder check; once posts without asking)
 ```
+
+The last two lines say what the service does differently from this command: before it posts a
+file, it asks you for a note about it. We get to those questions in step 5.
 
 `nothing new` instead means no PDF in the folder matches: check `KITA_RCLONE_PATH`, and that the
 PDFs are in that folder itself, not in a subfolder.
@@ -303,9 +312,23 @@ ls ~/kita-service-dry-run/*
 `plan.txt`. Copy the folder to your computer (e.g. `scp -r machine:kita-service-dry-run .`) and
 open the pages in an image viewer: these are the images the post would carry.
 
-**Every PDF listed with `would post` will be posted** by the first real check. If one of them
-should not be (an old issue still within 14 days), move it out of the base folder in pCloud — for
-example into a subfolder, which kita-service does not look into — and run the dry run again.
+**Every PDF listed with `would post` is new to the first real check.** The service's check does
+not post them at once: it sends you **one question per PDF** — two questions in the example above —
+and posts each PDF after your answer. You can answer them (step 5 shows how), or let them be:
+after 12 hours ([`bot.note_timeout`](../reference/configuration.md#questions-for-a-note)) each
+PDF is posted without a note. To get fewer questions:
+
+- If a PDF should not be posted at all (an old issue still within 14 days), move it out of the
+  base folder in pCloud — for example into a subfolder, which kita-service does not look into —
+  and run the dry run again.
+- Or lower `max_age_days` in the `[source]` section of `~/kita-service/config/config.toml` for
+  the first start, for example to `3`, and run the dry run again. `check-config` now warns that
+  the limit is shorter than one week plus the catch-up window; for the first start that is
+  expected. Files left out by the lower limit are not remembered, so set it back to `14` only
+  once they are older than 14 days, or the next check asks about them after all
+  ([Change the config](../how-to/operate/change-config.md)).
+- Or post them all at once, without questions, with `once` (step 6), if the service waits for
+  next Sunday after its start (step 5 says when it does not).
 
 Clean up when you are done:
 
@@ -349,16 +372,39 @@ Near the end:
 ```text
 … INFO kita_service.cli: kita-service … starting: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h
 … INFO kita_service.health: health endpoint on port 8081, path /health
+… INFO kita_service.bot: bot polling Telegram (timeout 50s), answering chat 987654321 only
 ```
+
+The last line says the bot is reading your chat, with your chat ID. Telegram keeps a bot's
+messages for a day until a reader takes them: if you tapped **Start** in step 1 less than a day
+ago, the bot now answers that `/start` with its help text. Your `hello` gets no answer; the bot
+answers only its commands.
 
 !!! note "Started between Sunday 18:00 and Tuesday 18:00?"
 
     Then this week's check is still due — it may run up to 48 hours late (the *catch-up*) — and
-    the service runs it right away: the PDFs from the dry run arrive in your Telegram chat within
-    a minute, and the log says `weekly check for 2026-W50 completed: 2 file(s) posted`.
+    the service runs it right away. Within a minute, the bot sends one question for each PDF from
+    the dry run, oldest first: a photo of its page 1, the caption
+
+    ```text
+    Neue Datei: KW49 (2 Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe auf „Ohne Notiz“.
+    ```
+
+    and a button **Ohne Notiz** below it. The log says
+    `weekly check for 2026-W50 completed: 0 file(s) posted, 2 asked about`: the check is done,
+    and the posts follow your answers. Answer each question:
+
+    - Tap **Ohne Notiz**: the post follows, its text `KW 50/2026`.
+    - Or reply to the question (swipe it to the left, or long-press it and choose *Reply*) with a
+      short text, e.g. `Sommerfest`: the post follows, its text `KW 50/2026 Sommerfest`.
+
+    The button disappears once a question is answered. A question you leave alone gets one
+    reminder after 6 hours, and its PDF is posted without a note after 12 hours. More on the
+    answers: [Answer the question for a note](../how-to/operate/check-folder-now.md#answer-the-question-for-a-note).
+
     Started at any other time, the service waits for the next Sunday 18:00 (the
-    `Next scheduled check` of `check-config`). It does not report the weeks before its first
-    start as missed.
+    `Next scheduled check` of `check-config`) and asks its questions then. It does not report the
+    weeks before its first start as missed.
 
 Finally, let kita-service update itself. `podman auto-update` pulls new releases and restarts the
 container; a timer runs it daily:
@@ -374,7 +420,8 @@ covers: [Upgrade](../how-to/operate/upgrade.md).
 ## 6. Post now (optional)
 
 We do not have to wait until Sunday for the first post. This runs the same check as the weekly
-one, once, inside the running container:
+one, once, inside the running container — but `once` **never asks for a note**: it posts every
+new PDF right away, without one.
 
 ```bash
 podman exec kita-service kita-service once
@@ -389,21 +436,38 @@ Sent KW50.pdf: 4 message(s)
 (three page images and the PDF). On your phone, the bot's chat shows the post: the pages as an
 album with `KW 50/2026` as its text, then the PDF. Forward it from there.
 
-The posted PDFs are recorded, so Sunday's check does not post them again. Run the command a
-second time: it prints `nothing new`.
+The posted PDFs are recorded, so Sunday's check neither asks about them nor posts them again.
+Run the command a second time: it prints `nothing new`. It prints `nothing new` right away, too,
+if the service already asked about the PDFs in step 5: those are answered in the chat, not here.
 
-## 7. Send a PDF to the bot (once `/ingest` is available)
+## 7. Send a PDF to the bot
 
-This step needs the bot's `/ingest` command
-([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)). If your version does not have
-it yet (the [CLI reference](../reference/cli.md#bot-commands) says so), skip it.
+Most weeks the PDF reaches your phone first, as an e-mail attachment or in a chat. Then you send
+it to the bot instead of putting it into pCloud yourself.
 
-On your phone, open the bot's chat, attach a PDF **as a file** (not as a photo), and write
-`/ingest` as its caption. Within a minute or so:
+On your phone, open the bot's chat and send `/help`. The bot answers with a short guide to its
+commands, in German.
 
-- the bot answers with the usual post: the pages as an album with the text, then the PDF;
-- the PDF appears in your pCloud folder (check it in the pCloud app);
-- the next weekly check does not post it again, because its content was already posted.
+Now share a PDF to the bot's chat, **as a file** (not as a photo), and write
+`/ingest Sommerfest` as its caption: `/ingest`, and after it a note for the post's text (or just
+`/ingest` for none). The bot answers `PDF erhalten, wird hochgeladen …`, and a few seconds later:
+
+- the bot sends the usual post, without a question — the note came with the command: the pages
+  as an album with the text `KW 50/2026 Sommerfest`, then the PDF;
+- the PDF appears in your pCloud folder, as `2026-KW50_` followed by its original name (check it
+  in the pCloud app);
+- the next weekly check does not ask about it or post it again, because its content was already
+  posted.
+
+Send one of the PDFs that were already posted, with `/ingest`, and the bot answers
+`Diese PDF wurde schon am … gesendet. Mit /ingest force schicke ich sie noch einmal.` instead:
+nothing is uploaded or sent. `/ingest force` would upload and post it again.
+
+The other way round, a PDF that you put into the pCloud folder yourself (with the pCloud app, for
+example) waits for the next weekly check. To get its post now, send `/check`: the bot asks the
+question from step 5 for each new PDF, then answers
+`Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu beantwortet hast.`; the
+post follows your answer. With nothing new in the folder, it answers `Keine neuen Dateien.`
 
 Messages from anyone else, and from other chats, are ignored without an answer.
 
@@ -411,14 +475,20 @@ Messages from anyone else, and from other chats, are ignored without an answer.
 
 We created a Telegram bot and found our chat with it, connected kita-service to pCloud through an
 rclone remote on its data volume, installed the Quadlet units so that systemd starts kita-service
-at boot and podman keeps it up to date, looked at a dry run, and got the first post.
+at boot and podman keeps it up to date, looked at a dry run, got the first post, and sent the bot
+a PDF from the phone.
 
 ## Next steps
 
+- From the phone: [ingest a PDF](../how-to/operate/ingest-from-phone.md) with `/ingest`, and
+  [post a file you put into the folder](../how-to/operate/check-folder-now.md) with `/check`,
+  with all of the bot's answers.
 - Everyday operation: [upgrade](../how-to/operate/upgrade.md),
   [roll back](../how-to/operate/rollback.md),
   [change the config](../how-to/operate/change-config.md), and
   [troubleshoot](../how-to/operate/troubleshoot.md) when a message in the chat says something
   failed.
-- How a week runs, with catch-up and the "nothing new" notice:
+- How a week runs, with the questions for a note, catch-up and the "nothing new" notice:
   [the weekly run](../explanation/weekly-run.md).
+- Every command and setting of the bot: [bot commands](../reference/cli.md#bot-commands) and
+  [the `[bot]` config](../reference/configuration.md#bot).
