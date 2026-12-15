@@ -141,7 +141,8 @@ folder gets its own post**, oldest first.
   starts with the calendar week — `2026-KW50_<original name>.pdf`, with `_2` and so on on a name
   clash, never overwriting — and posts it at once.
 - **Files dropped in by hand are not missed.** A weekly folder check posts every file that is
-  new since the last one, not just the newest, so two PDFs in one week give two posts. A file
+  new since the last one, not just the newest, so two PDFs in one week give two posts — each
+  after [a question for a note](#asking-for-a-note-before-posting). A file
   that was already posted — an ingested one, for example — is recognised by its SHA-256 and
   skipped.
 - **An old archive is not flooded out.** Only files modified within the last

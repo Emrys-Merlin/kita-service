@@ -96,7 +96,8 @@ enabled = true
 # health endpoint reports the service down when polling has failed for 3 times this (at least 1m).
 poll_timeout = "50s"
 # The bot's answers, Jinja2 templates with the time variables. An empty text sends nothing.
-# The answer to /start and /help.
+# The answer to /start and /help. It describes the defaults: adapt it when you change them
+# (ask_for_note = false, for example).
 help = """
 Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner ab und schicke dir den Beitrag zum Weiterleiten zurück.
 
@@ -104,7 +105,9 @@ Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im 
 /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
 Du kannst auch mit /ingest auf eine PDF im Chat antworten.
 
-/check – prüft den Ordner jetzt und schickt jede neue PDF, die dort liegt, als Beitrag zurück (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast)."""
+/check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
+
+Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag."""
 # The first answer to /ingest with a PDF, before the upload.
 received = "PDF erhalten, wird hochgeladen …"
 # The answer when the PDF was already posted; here the time variables are those of that post.
@@ -113,8 +116,8 @@ already_sent = "Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force 
 not_a_pdf = "Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."
 # The answer to /ingest with a file over 20 MB, the most a bot may download.
 too_large = "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."
-# The answer to /check when it posted nothing (no new file in the folder). New files need no
-# answer: their posts are the answer.
+# The answer to /check when it found nothing new in the folder. New files get check_asked
+# below; with ask_for_note = false their posts are the answer.
 check_nothing_new = "Keine neuen Dateien."
 # The answer to /check when it found new files and asked about each of them (see ask_for_note
 # below); `count` is how many.

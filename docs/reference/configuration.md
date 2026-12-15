@@ -138,7 +138,8 @@ own: `step`, the step that failed, and `error`, what went wrong. The default giv
 ⚠️ kita-service: fetch failed — list: rclone failed with exit code 3: directory not found
 ```
 
-- **Steps.** `upload`, `fetch`, `render`, `stamp`, `message` and `send`; what each covers and what to do
+- **Steps.** `upload`, `fetch`, `render`, `stamp`, `message`, `send` and `schedule` (a [missed
+  weekly check](#schedule)); what each covers and what to do
   about it is in [Troubleshoot](../how-to/operate/troubleshoot.md).
 - **The error text.** The error's message on one line (line breaks and runs of spaces become one
   space), without log timestamps, cut to 300 characters with `…`. The bot token never appears;
@@ -258,8 +259,13 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
     /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
     Du kannst auch mit /ingest auf eine PDF im Chat antworten.
 
-    /check – prüft den Ordner jetzt und schickt jede neue PDF, die dort liegt, als Beitrag zurück (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
+    /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
+
+    Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag.
     ```
+
+    It describes the default behaviour, [questions for a note](#questions-for-a-note) included;
+    it does not change with the settings, so adapt it when you turn `bot.ask_for_note` off.
 
 - **Command menu.** The descriptions in the chat's command menu (`/ingest`: "PDF hochladen und
   als Beitrag zurückschicken", `/check`: "Ordner jetzt nach neuen PDFs durchsuchen", `/help`:

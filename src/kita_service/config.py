@@ -63,8 +63,12 @@ DEFAULT_BOT_HELP = "\n".join(
         "/ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.",
         "Du kannst auch mit /ingest auf eine PDF im Chat antworten.",
         "",
-        "/check – prüft den Ordner jetzt und schickt jede neue PDF, die dort liegt, als Beitrag "
-        "zurück (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).",
+        "/check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in "
+        "den Ordner gelegt hast).",
+        "",
+        "Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich "
+        "dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne "
+        "Notiz“. Danach schicke ich dir den Beitrag.",
     ]
 )
 DEFAULT_BOT_RECEIVED = "PDF erhalten, wird hochgeladen …"
