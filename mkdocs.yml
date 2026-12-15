@@ -85,6 +85,9 @@ nav:
       - Operate:
           - Ingest a PDF from the phone: how-to/operate/ingest-from-phone.md
           - Post a file you put into the folder: how-to/operate/check-folder-now.md
+          - Upgrade: how-to/operate/upgrade.md
+          - Roll back: how-to/operate/rollback.md
+          - Change the config: how-to/operate/change-config.md
           - Troubleshoot: how-to/operate/troubleshoot.md
       - Develop:
           - Run locally: how-to/develop/run-locally.md
