@@ -6,7 +6,6 @@ from kita_service.telegram.client import (
     BotApiClient,
     TelegramClient,
     TelegramError,
-    redact,
 )
 from kita_service.telegram.fake import FakeTelegramClient, SentCall
 from kita_service.telegram.updates import (
@@ -34,5 +33,4 @@ __all__ = [
     "Update",
     "parse_message",
     "parse_update",
-    "redact",
 ]
