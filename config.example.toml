@@ -50,3 +50,93 @@ background = "#ffffffcc"
 [telegram]
 # Send the original PDF as a document after the page images.
 send_pdf = true
+
+[ingest]
+# The file name a PDF sent in with /ingest (or `kita-service ingest`) is uploaded under, directly
+# in the base folder (KITA_RCLONE_PATH). A Jinja2 template with the time variables (at the time
+# of the ingest), `original_name` (the PDF's name without extension) and `ext` (".pdf"). If the
+# name is taken, _2, _3, … is added before the extension; nothing is ever overwritten. Keep it
+# matching source.pattern, so the folder check recognises the file as already sent.
+name = "{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"
+
+[errors]
+# The message sent to the chat when a step fails (upload, fetch, render, stamp, message, send). A
+# Jinja2 template with `step`, `error` (one line, shortened, secrets removed) and the time
+# variables. The same error of the same step is sent at most once per ISO week until a run
+# succeeds. An empty text sends no error messages at all (they are still logged).
+template = "⚠️ kita-service: {{ step }} failed — {{ error }}"
+
+[notices]
+# Sent once in an ISO week whose weekly check found no new PDF, if nothing at all (also no
+# /ingest) was posted that week. Not an error. A Jinja2 template with the time variables
+# (`date`, `iso_week`, `iso_year`, …). An empty text sends no notice.
+nothing_new = "Diese Woche keine neue PDF gefunden."
+
+[schedule]
+# When `kita-service run` does the weekly folder check: on this weekday ("monday" … "sunday") at
+# this time ("HH:MM", in `timezone` above; DST is handled).
+weekday = "sunday"
+time = "18:00"
+# If the service was not running at that time, a check that has not completed is still run
+# this long afterwards (less than 7 days). Durations are numbers with d, h, m or s: "48h",
+# "30m", "1h30m". When the window ends without a completed check, one error message is sent.
+catch_up = "48h"
+# How long to wait before trying a failed check again, within the catch-up window.
+retry_interval = "30m"
+# How often the service looks at what is due (1s to 1h).
+tick = "60s"
+
+[bot]
+# While `kita-service run` runs, the bot reads the chat (TELEGRAM_CHAT_ID) for commands: a PDF
+# sent with the caption /ingest is uploaded to the base folder and posted back at once; /check
+# runs the folder check at once. It answers nobody else. false: the bot reads nothing, `run`
+# only does the weekly check.
+enabled = true
+# How long one request for new messages waits for one to arrive (long polling), 1s to 5m. The
+# health endpoint reports the service down when polling has failed for 3 times this (at least 1m).
+poll_timeout = "50s"
+# The bot's answers, Jinja2 templates with the time variables. An empty text sends nothing.
+# The answer to /start and /help.
+help = """
+Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner ab und schicke dir den Beitrag zum Weiterleiten zurück.
+
+/ingest Sommerfest – hängt den Text an die Nachricht an.
+/ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
+Du kannst auch mit /ingest auf eine PDF im Chat antworten.
+
+/check – prüft den Ordner jetzt und schickt jede neue PDF, die dort liegt, als Beitrag zurück (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast)."""
+# The first answer to /ingest with a PDF, before the upload.
+received = "PDF erhalten, wird hochgeladen …"
+# The answer when the PDF was already posted; here the time variables are those of that post.
+already_sent = "Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."
+# The answer to /ingest without a PDF (no file, or a file that is not a PDF).
+not_a_pdf = "Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."
+# The answer to /ingest with a file over 20 MB, the most a bot may download.
+too_large = "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."
+# The answer to /check when it posted nothing (no new file in the folder). New files need no
+# answer: their posts are the answer.
+check_nothing_new = "Keine neuen Dateien."
+# The answer to /check when it found new files and asked about each of them (see ask_for_note
+# below); `count` is how many.
+check_asked = "{% if count == 1 %}Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu beantwortet hast.{% else %}{{ count }} neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.{% endif %}"
+# Before the folder check (the weekly one, or /check) posts a new file, ask for a note: page 1
+# as a photo with a question and a button "no note". A reply to the question with a text is the
+# note (`note` in message.template); a tap on the button posts without one. false: post right
+# away, as `once` always does. Needs the bot (enabled = true); /ingest never asks.
+ask_for_note = true
+# Without an answer: one reminder this long after the question, and the post without a note
+# this long after it (longer than the reminder).
+note_reminder_after = "6h"
+note_timeout = "12h"
+# The question's caption (at most 1024 characters), with the time variables, `file_name` and
+# `pages`. Must not be empty.
+note_question = "Neue Datei: {{ file_name }} ({{ pages }} Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe auf „Ohne Notiz“."
+# The button's text (must not be empty), and the short notice Telegram shows when it is tapped
+# (at most 200 characters).
+no_note_button = "Ohne Notiz"
+no_note_toast = "Wird ohne Notiz gesendet."
+# The reminder, a reply to the question; also `file_name`, `pages` and `remaining`, the time
+# left until the post without a note, in German ("6 Stunden").
+note_reminder = "Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."
+# The answer to an answer that comes too late: the question was answered, or timed out, before.
+note_too_late = "Diese Datei wurde schon gesendet."

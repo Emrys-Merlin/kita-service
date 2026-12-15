@@ -9,16 +9,18 @@ a short message, followed by the original PDF. From the phone, that post is then
 hand to a messenger group and to a shared photo album — kita-service deliberately does not post
 there itself ([why](docs/explanation/decisions.md)).
 A PDF that arrives on the phone first can be sent to the bot with `/ingest`: kita-service uploads
-it to pCloud and sends the post back right away.
+it to pCloud and sends the post back right away; `/check` posts a PDF put into pCloud by hand
+without waiting for the weekly check.
 
 > **Status:** bootstrap. The pipeline is being built issue by issue on the
 > [MVP milestone](https://github.com/Emrys-Merlin/kita-service/milestones).
 
 ## Quickstart
 
-kita-service runs as one rootless podman container, started by systemd Quadlet units. The
-[first deployment](docs/tutorials/first-deployment.md)
-tutorial walks through the Telegram bot, the rclone pCloud remote and the units.
+kita-service runs as one rootless podman container, started by the systemd Quadlet units in
+[`deploy/quadlet/`](deploy/quadlet/) and kept up to date by `podman auto-update`. The
+[first deployment](docs/tutorials/first-deployment.md) tutorial walks through the Telegram bot,
+the rclone pCloud remote, the units, a dry run and the first post.
 
 ## Documentation
 

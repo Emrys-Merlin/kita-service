@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -7,16 +7,27 @@ from kita_service.config import ConfigError, parse_config
 from kita_service.message import render_message
 from kita_service.templates import (
     CAPTION_LIMIT,
+    CHECK_ASKED_VARIABLES,
+    ERROR_ONLY,
+    ERROR_VARIABLES,
+    INGEST_NAME_VARIABLES,
+    INGEST_ONLY,
     MESSAGE_VARIABLES,
+    NOTE_QUESTION_VARIABLES,
+    NOTE_REMINDER_VARIABLES,
+    NOTICE_VARIABLES,
     STAMP_ONLY,
     STAMP_VARIABLES,
+    TIME_VARIABLES,
     VARIABLES,
     TemplateRenderError,
     caption_length,
     check_caption,
     compile_template,
     example_values,
+    german_duration,
     template_values,
+    time_values,
 )
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -34,8 +45,24 @@ def render(source: str, now: datetime | None = None, **kw: object) -> str:
 
 def test_values_table_matches() -> None:
     assert set(values(datetime(2026, 1, 1, tzinfo=UTC))) == MESSAGE_VARIABLES
-    assert set(VARIABLES) == MESSAGE_VARIABLES | STAMP_ONLY == STAMP_VARIABLES
+    assert set(VARIABLES) == (
+        STAMP_VARIABLES
+        | ERROR_VARIABLES
+        | INGEST_NAME_VARIABLES
+        | NOTE_REMINDER_VARIABLES
+        | CHECK_ASKED_VARIABLES
+    )
+    assert TIME_VARIABLES | {"file_name", "pages"} == NOTE_QUESTION_VARIABLES
+    assert NOTE_QUESTION_VARIABLES | {"remaining"} == NOTE_REMINDER_VARIABLES
+    assert TIME_VARIABLES | {"count"} == CHECK_ASKED_VARIABLES
+    assert INGEST_NAME_VARIABLES == TIME_VARIABLES | INGEST_ONLY
+    assert not INGEST_ONLY & STAMP_VARIABLES
+    assert STAMP_VARIABLES == MESSAGE_VARIABLES | STAMP_ONLY
     assert not MESSAGE_VARIABLES & STAMP_ONLY
+    assert ERROR_VARIABLES == TIME_VARIABLES | ERROR_ONLY
+    assert NOTICE_VARIABLES == TIME_VARIABLES
+    assert set(time_values(datetime(2026, 1, 1, tzinfo=UTC), BERLIN)) == TIME_VARIABLES
+    assert set(example_values(BERLIN)) == set(VARIABLES) - STAMP_ONLY
 
 
 def test_berlin_date_just_after_midnight_utc_offset() -> None:
@@ -145,3 +172,21 @@ def test_render_message_too_long_at_run_time() -> None:
     now = datetime(2026, 12, 14, 18, tzinfo=UTC)
     with pytest.raises(TemplateRenderError, match=r"message\.template: the text is 2000"):
         render_message(config, now, file_name="x" * 2000, pages=1)
+
+
+@pytest.mark.parametrize(
+    ("duration", "text"),
+    [
+        (timedelta(hours=6), "6 Stunden"),
+        (timedelta(hours=6) - timedelta(seconds=59), "6 Stunden"),
+        (timedelta(hours=5, minutes=50), "5 Stunden 45 Minuten"),
+        (timedelta(hours=1), "1 Stunde"),
+        (timedelta(hours=1, minutes=30), "1 Stunde 30 Minuten"),
+        (timedelta(minutes=45), "45 Minuten"),
+        (timedelta(minutes=1), "1 Minute"),
+        (timedelta(seconds=5), "1 Minute"),
+        (timedelta(0), "1 Minute"),
+    ],
+)
+def test_german_duration(duration: timedelta, text: str) -> None:
+    assert german_duration(duration) == text

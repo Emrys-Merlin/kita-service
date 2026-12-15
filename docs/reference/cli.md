@@ -16,36 +16,118 @@ Without a command, `kita-service` prints its usage and exits with 2.
 
 ## Commands
 
+### `run`
+
+```sh
+kita-service run
+```
+
+The long-running service, and the container image's default command. It runs until it gets
+SIGTERM or SIGINT, then finishes what it is doing (a check in progress, a post halfway) and exits
+with 0.
+
+- Every [`schedule.tick`](configuration.md#schedule) it looks at the config, the
+  [state database](state-database.md) and the time, and runs the weekly folder check when it is
+  due: the same check as [`once`](#the-folder-check) without options, one post per new file,
+  oldest first. When, how often it is retried, and what happens when it is missed is described
+  in [Schedule](configuration.md#schedule). Its first tick is right after the start.
+- A failed check sends an [error message](#failures) and is retried; it never ends the service.
+  A completed check that posted nothing sends the ["nothing new" notice](configuration.md#notices).
+- Next to the loop, the bot reads the chat for [commands](#bot-commands) (`/ingest`, `/check`,
+  `/help`), unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest`, a `/check` and
+  the weekly check never run at the same time: one waits for the other.
+- With the bot on, the folder check (weekly or `/check`) first
+  [asks for a note](configuration.md#questions-for-a-note) about each new file and posts it after
+  the answer, unless [`bot.ask_for_note`](configuration.md#bot) is `false`. Every tick also sends
+  the reminders and the posts of questions that timed out.
+- It serves the [health endpoint](health-endpoint.md) on
+  [`KITA_HEALTH_PORT`](configuration.md#environment-variables) (8081; `0`: off). A port that
+  cannot be opened is logged as an error, and the service runs without the endpoint.
+- It logs to stdout: what it starts with (version and schedule), each check and its result,
+  each command it handles, and every error with its traceback. The lines that `once` prints (`Fetched …`, `Sent …`) are
+  logged at `INFO`.
+
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `KITA_RCLONE_REMOTE` are
+[required](configuration.md#environment-variables); missing, or with an invalid config, `run`
+exits with 2 at once.
+
+### `health`
+
+```sh
+kita-service health
+```
+
+Ask the running service whether it is healthy: `GET http://localhost:PORT/health`, with `PORT`
+from [`KITA_HEALTH_PORT`](configuration.md#environment-variables) and without any proxy from the
+environment. Needs no config file and no other variable. It prints
+
+```text
+up (HTTP 200, version 1.2.3)
+  warning: weekly check for 2026-W50 failed in step fetch; retrying
+```
+
+with a `  down: REASON` line per reason and a `  warning: …` line per warning
+([what they mean](health-endpoint.md)). Exit code 0 when the service is up; 1 when it is down,
+does not answer within 5 seconds, answers something that is not the health JSON, or
+`KITA_HEALTH_PORT` is `0` (`the health endpoint is off`). A container health check
+(`HealthCmd=kita-service health`) uses it.
+
 ### `once`
 
 ```sh
-kita-service once [--dry-run] [--pdf PATH] [--out DIR]
+kita-service once [--dry-run] [--force] [--pdf PATH] [--out DIR]
 ```
 
-Run the pipeline once: fetch, render and send one Telegram post per file.
+Run the folder check once: fetch every new file, render it and send one Telegram post per file.
+`once` never [asks for a note](configuration.md#questions-for-a-note): it posts right away, with
+an empty `note`.
 
 | Option | Effect |
 |---|---|
-| `--dry-run` | Fetch and render, write the pages, the message and the plan of the post to `--out`; send nothing and record nothing. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
-| `--pdf PATH` | Use this local PDF instead of fetching from the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
+| `--dry-run` | Fetch and render, write the pages, the message and the plan of each post to `--out`; send nothing and record nothing. The [state database](state-database.md) is read, not written (and not created if missing). `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
+| `--force` | Post again: every current candidate, even if it was seen or already sent (with `--pdf`: that file). Each forced send is a new post. |
+| `--pdf PATH` | Post this local PDF instead of checking the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
 | `--out DIR` | Folder for the rendered pages and the message. Default `out/` with `--dry-run`, otherwise `KITA_WORK_DIR/pages/`. Created if missing. |
+
+#### The folder check
 
 Without `--pdf`, the command lists the remote folder
 ([`KITA_RCLONE_REMOTE`, `KITA_RCLONE_PATH`](configuration.md#environment-variables)), selects
 the candidates as described in [File selection](configuration.md#file-selection), and prints
-`N file(s) on the remote` (`Dry run: N file(s) on the remote` with `--dry-run`). For each
-candidate, oldest first, it copies the file into `KITA_WORK_DIR` and prints
+`N file(s) on the remote` (`Dry run: N file(s) on the remote` with `--dry-run`). Then, for each
+candidate, oldest first, it looks the file up in the [state database](state-database.md)
+(`KITA_DB`):
+
+| The file is … | What happens | Printed |
+|---|---|---|
+| **seen**: the same path, size and modification time was dealt with by an earlier run | Not fetched, nothing sent. | `PATH: skipped, seen on DATE` |
+| **already sent**: fetched, and a completed post with the same SHA-256 exists (an ingested file, or the same content under another name) | Recorded as seen, nothing sent. | `PATH: skipped, already sent on DATE` |
+| **new** | Fetched, rendered and posted, then recorded as seen. | `Sent NAME: N message(s)` |
+
+`DATE` is in the config's [`timezone`](configuration.md#config-file), as
+`YYYY-MM-DD HH:MM TZ`; with `--dry-run` the lines start with `Dry run: ` and read `would skip`
+instead of `skipped`, and nothing is recorded. A file replaced in place (same path, other size or modification time) counts as new; if its content
+was posted before, it is then skipped as already sent. If no candidate was posted, the command
+prints `nothing new` and exits with 0, also when no file matches the selection at all. It sends
+no ["nothing new" notice](configuration.md#notices); only the scheduled weekly check does.
+
+Each fetched file is copied into `KITA_WORK_DIR`, and the command prints
 
 ```text
 Fetched PATH (SIZE bytes, modified YYYY-MM-DD HH:MM TZ)
   sha256 HEX
 ```
 
-with the modification time in the config's [`timezone`](configuration.md#config-file), then
-renders it into `DIR/NAME/`, where `NAME` is the file name without its extension. A second file
-with the same `NAME` in one run gets `NAME-2`, `NAME-3`, … No candidate fails with
-`no file matching '*.pdf' modified in the last 14 day(s) on the remote` (with the configured
-pattern and age) and exit code 1. With `--pdf`, the pages go straight into `DIR`.
+with the modification time in the config's timezone. A new file is rendered into `DIR/NAME/`,
+where `NAME` is the file name without its extension. A second file with the same `NAME` in one
+run gets `NAME-2`, `NAME-3`, …
+
+With `--force`, every candidate is fetched and posted again, seen or not; each forced send is a
+new post. With `--pdf`, the local file is posted the same way, with the same check against
+earlier posts (`PATH: skipped, already sent on DATE` unless `--force`), but it is not recorded as
+a seen remote file; its pages go straight into `DIR`.
+
+#### Rendering
 
 Before rendering into a folder, `page-*.jpg` files already in it are removed; other files stay.
 The pages are written as `page-N.jpg` in page order, and the command prints their names. pdftoppm
@@ -76,10 +158,10 @@ touched.
 
 Without `--dry-run`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are
 [required](configuration.md#environment-variables); missing, the command exits with 2 before it
-fetches or renders anything. After rendering every file, it checks all posts against
-[Telegram's limits](configuration.md#telegram-calls) — one failure sends nothing at all — and then
-sends one post per file, oldest first: the pages as album(s), then the PDF. For each file it
-prints
+fetches or renders anything. Each new file is posted on its own, oldest first, right after it is
+rendered: the post is checked against [Telegram's limits](configuration.md#telegram-calls) — a
+failure sends nothing of that post — and then sent: the pages as album(s), then the PDF. For each
+file it prints
 
 ```text
 Sent NAME: N message(s)
@@ -88,13 +170,48 @@ Sent NAME: N message(s)
 The message is the caption of the very first item of the post (the first photo); an empty
 message means no caption.
 
-!!! warning "Sends again on every call"
-    `once` does not remember what it sent yet. Each call without `--dry-run` sends a post for
-    **every** candidate on the remote (or for `--pdf`), even if the same file was posted before.
-    Skipping files that were already posted arrives with
-    [#6](https://github.com/Emrys-Merlin/kita-service/issues/6).
+Every message is recorded in the [state database](state-database.md#messages) right after
+Telegram confirmed it. A failure stops the command (exit code 1): the files before it stay posted
+and are not sent again; the failed file stays unseen. The next run fetches it again and resumes
+its post: it sends only the messages that are missing — never the caption a second time — and
+prints
+
+```text
+PATH: resuming the post started on DATE, K of N step(s) already sent
+```
+
+#### Failures
+
+When a step fails, the command logs the error with its traceback (to stdout), sends one
+[error message](configuration.md#errors) to `TELEGRAM_CHAT_ID`, prints
+
+```text
+kita-service: STEP failed: ERROR
+```
+
+to stderr and exits with 1. `STEP` is `fetch`, `render`, `stamp`, `message` or `send` (`upload`
+for [`ingest`](#ingest))
+([what they mean](../how-to/operate/troubleshoot.md)). The same error of the same step is sent
+at most once per ISO week; a later run that fails the same way prints
+
+```text
+error message not sent: the same error was sent in 2026-W51 already
+```
+
+A run that succeeds (exit code 0) clears this, so the same error is sent again if it comes back.
+If the error message itself cannot be sent, that is logged and the exit code is still 1. With
+`--dry-run` nothing is sent; the message is printed instead, indented, under
+`Dry run: would send the error message:`.
 
 #### The plan (`--dry-run`)
+
+With `--dry-run`, each file that would be posted is rendered as above and reported as
+`Dry run: PATH: would post` (`would post again` with `--force` for a file that was already
+sent). While [`bot.ask_for_note`](configuration.md#bot) and `bot.enabled` are on, a line per
+such file follows at the end, for the files `run`'s folder check would ask about first:
+`Dry run: PATH: would ask for a note first (in run's folder check; once posts without asking)`
+(not with `--force`). For a post that stopped halfway, the line before it reads
+`Dry run: PATH: would resume the post started on DATE, K of N step(s) already sent`.
 
 With `--dry-run`, next to the pages of each file the command writes `plan.txt`, the messages the
 post would be, one line each, then the caption, and prints it under
@@ -112,6 +229,60 @@ caption:
 The message that carries the caption ends with `, with caption`; the caption follows at the end,
 indented, or `caption: none` if the message is empty. A one-page PDF is `photo: page 1`; the
 `document` line is left out if [`telegram.send_pdf`](configuration.md#config-file) is off.
+
+### `ingest`
+
+```sh
+kita-service ingest --pdf PATH [--note TEXT] [--force] [--dry-run] [--out DIR]
+```
+
+Ingest a local PDF: upload it to the base folder on the remote and send its post right away. It
+is what [`/ingest`](#ingest-command) in the chat does with a PDF sent to the bot; why it exists is in
+[Decisions](../explanation/decisions.md#ingesting-a-pdf-from-the-phone).
+
+| Option | Effect |
+|---|---|
+| `--pdf PATH` | The PDF to ingest. Required. Its file name is the `original_name` of [`ingest.name`](configuration.md#ingest). |
+| `--note TEXT` | A short text for the message: the template variable [`note`](templates.md#variables). With the default [`message.template`](configuration.md#message) the message reads `KW 51/2026 Sommerfest` for `--note Sommerfest`. Empty if not given. |
+| `--force` | Upload and post again, even if this PDF was already sent. The upload gets the next free name (`…_2.pdf`), and the post is a new one. |
+| `--dry-run` | Resolve the target name against the current folder listing and write the pages, the message and the plan to `--out`, as [`once --dry-run`](#the-plan-dry-run) does; upload, send and record nothing. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
+| `--out DIR` | Folder for the rendered pages and the message. Default `out/` with `--dry-run`, otherwise `KITA_WORK_DIR/pages/`. |
+
+`KITA_RCLONE_REMOTE` is [required](configuration.md#environment-variables), also with
+`--dry-run`; without `--dry-run`, so are `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Missing, or
+with a `--pdf` file that does not exist, the command exits with 2 before it uploads anything.
+The steps:
+
+1. **Already sent?** The PDF's SHA-256 is looked up in the [state database](state-database.md).
+    If a completed post of it exists (from an earlier ingest, the folder check or `once --pdf`),
+    nothing is uploaded or sent; the command prints `PATH: skipped, already sent on DATE` and
+    exits with 0. `--force` skips this step.
+2. **Upload.** The target name is rendered from [`ingest.name`](configuration.md#ingest), for
+    now in the config's timezone, with a counter on a name clash
+    (`2026-KW51_Wochenplan_2.pdf`); the file is uploaded with `rclone copyto --immutable`
+    directly into the base folder and the upload is recorded. It prints
+
+    ```text
+    Uploaded PATH as NAME
+    ```
+
+    If an earlier attempt uploaded the PDF but its post did not complete, the PDF is not
+    uploaded again; the command prints `PATH: using the upload of DATE, NAME` instead.
+
+3. **Post.** The PDF is rendered, stamped and sent exactly as [`once --pdf`](#rendering) does,
+    with the note in the message, as a post with `source` = `ingest`. It prints
+    `Sent NAME: N message(s)`. A post that stopped halfway is resumed.
+
+With `--dry-run` the lines start with `Dry run: `; step 2 prints `Dry run: would upload PATH as
+NAME`, with the counter resolved against the folder as it is now.
+
+The next folder check ([`once`](#the-folder-check), the [schedule](configuration.md#schedule))
+lists the uploaded file, finds its SHA-256 already posted, records it as seen and sends nothing:
+`NAME: skipped, already sent on DATE`. Other new files in the folder are still posted by it.
+
+A failure is handled as for `once` ([Failures](#failures)), with the step `upload` for
+everything up to and including the upload; the command exits with 1. A run that succeeds,
+also one that finds the PDF already sent, clears open error messages like a successful `once`.
 
 ### `check-config`
 
@@ -133,6 +304,11 @@ Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page h
 Stamp text (example values, page 1):
   KW 50/2026 Sommerfest
 Telegram: page images, then the PDF; bot and chat set
+Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
+Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
+Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
+Next scheduled check: 2026-12-20 18:00 CET
+Health endpoint: port 8081, path /health
 Log level: INFO
 Config OK: config.toml
 ```
@@ -153,22 +329,137 @@ When it is on, the line lists the stamp's settings (colours as `#rrggbbaa`), and
 `Stamp text` lines show [`stamp.text`](configuration.md#stamp) for page 1, with the message
 above as `caption` and the same example values.
 
-### Coming later
+The `Ingest` line shows [`ingest.name`](configuration.md#ingest) for an example PDF
+`Wochenplan.pdf` ingested now, without a counter. If that name does not match
+[`source.pattern`](configuration.md#file-selection), a warning follows (exit code still 0):
 
-`run` (the long-running service) and `health` arrive with
-[#8](https://github.com/Emrys-Merlin/kita-service/issues/8), `ingest` (upload a local PDF to
-pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issues/11).
+```text
+Warning: the example ingest.name '2026-KW50_Wochenplan.pdf' does not match source.pattern 'Plan*.pdf': the folder check does not see ingested files
+```
+
+The `Schedule` line shows the [`[schedule]` settings](configuration.md#schedule), durations in
+hours, minutes and seconds; `Next scheduled check` is the next slot after now, in the config's
+timezone (a check that is due right now, within its catch-up window, is not shown). If
+`source.max_age_days` is shorter than one week plus `schedule.catch_up`, a line follows:
+
+```text
+Warning: source.max_age_days (8) is shorter than one week plus schedule.catch_up (9 days): a file can age out between two weekly checks
+```
+
+The exit code stays 0. The `Bot` line is `Bot: off (run reads no commands)` while
+[`bot.enabled`](configuration.md#bot) is `false`; it ends with `the folder check posts without
+asking for a note` while [`bot.ask_for_note`](configuration.md#bot) is `false`. `Health endpoint` is `off` when
+`KITA_HEALTH_PORT` is `0`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, no file on the remote matches the [file selection](configuration.md#file-selection), the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. |
-| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), or a `--pdf` file that does not exist. |
+| 0 | Success; for `run`: stopped by SIGTERM or SIGINT; for `health`: the service is up. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed (also for an upload), the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. For `health`: the service is down, does not answer, or its endpoint is off. |
+| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (for `once` without `--pdf`, and for `ingest`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), an invalid `KITA_HEALTH_PORT`, a `--pdf` file that does not exist, or `ingest` without `--pdf`. |
 
 ## Bot commands
 
-!!! note "Not written yet"
-    `/ingest` — sent as the caption of a PDF in the operator's chat — arrives with
-    [#12](https://github.com/Emrys-Merlin/kita-service/issues/12).
+While [`run`](#run) runs, the bot reads the chat for commands (unless
+[`bot.enabled`](configuration.md#bot) is `false`). How to use them from a phone:
+[Ingest a PDF from the phone](../how-to/operate/ingest-from-phone.md),
+[Post a file you put into the folder](../how-to/operate/check-folder-now.md).
+
+- **Only the configured chat.** The bot acts only on messages in
+  [`TELEGRAM_CHAT_ID`](configuration.md#environment-variables), which must be a numeric chat id.
+  A message from any other chat gets no answer; it is logged at `INFO` with its chat id, without
+  its text, and not recorded.
+- **Commands.** A command is a message, or the caption of a file, that starts with it:
+  `/ingest`, or `/ingest@BOTNAME` (the form Telegram's command menu sends), in any upper/lower
+  case. Anything else — other text, an unknown command — gets no answer.
+- **Answers.** Every answer is a reply to the command, with a text from
+  [`[bot]`](configuration.md#bot) (German by default). An empty text sends nothing.
+- **Command menu.** At the start, `run` sets the bot's command menu (`setMyCommands`) to
+  `/ingest`, `/check` and `/help`. If that fails, it is logged and the commands work anyway.
+- **Exactly once.** Every handled message (and tap on a button) is recorded in the
+  [state database](state-database.md#telegram_updates), and Telegram is told to forget it; a
+  restart continues after the last one.
+- **Answers to a question for a note.** A text reply to a
+  [question for a note](configuration.md#questions-for-a-note) is the note; a tap on its button
+  ("Ohne Notiz") means none. Neither is a command; the file's post is the answer.
+| Command | Effect |
+|---|---|
+| `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post, see [below](#ingest-command). |
+| `/check` | Run the folder check now and post every new file, see [below](#check-command). |
+| `/help`, `/start` | Answer with the usage text [`bot.help`](configuration.md#bot). |
+
+### `/ingest` {#ingest-command}
+
+```text
+/ingest [force] [NOTE]
+```
+
+The same as [`kita-service ingest`](#ingest) for a PDF in the chat. Send the PDF as a file
+(a *document*, not a photo) with `/ingest` as its caption, or answer a message with a PDF in the
+chat with `/ingest`.
+
+| Argument | Effect |
+|---|---|
+| `force` | As the first word (any upper/lower case): upload and post again, even if this PDF was already sent, like `ingest --force`. |
+| `NOTE` | The rest of the text: the template variable [`note`](templates.md#variables), like `ingest --note`. With the default [`message.template`](configuration.md#message), `/ingest Sommerfest` gives the message `KW 51/2026 Sommerfest`. |
+
+So `/ingest Sommerfest` has a note, `/ingest force` forces without one, and
+`/ingest force Sommerfest` does both. A first word `force` is never part of the note.
+
+The bot
+
+1. checks the file: no file, or one that is not a PDF (by its MIME type `application/pdf` or a
+   name ending in `.pdf`) → answer [`bot.not_a_pdf`](configuration.md#bot), nothing else. A file
+   over 20 MB (Telegram's size, `file_size`), the most a bot may download → answer
+   [`bot.too_large`](configuration.md#bot), nothing else;
+2. answers [`bot.received`](configuration.md#bot) (default `PDF erhalten, wird hochgeladen …`);
+3. downloads the PDF to `KITA_WORK_DIR/telegram/UPDATE_ID/`, under the name it was sent with
+   (folders and control characters removed); that name is the `original_name` of
+   [`ingest.name`](configuration.md#ingest). The folder is deleted afterwards;
+4. runs the steps of [`kita-service ingest`](#ingest): already sent? upload, post. The post (page
+   album, message, PDF) goes to the chat as usual, not as a reply.
+
+If the PDF was already sent, the bot answers [`bot.already_sent`](configuration.md#bot)
+instead of posting (default `Diese PDF wurde schon am 14.12.2026 gesendet. Mit /ingest force
+schicke ich sie noch einmal.`, with the date of that post).
+
+A failure is answered with the [error message](configuration.md#errors), as a reply, even if
+the same error was sent before: the step `upload` for the download and everything up to the
+upload, otherwise the step of the post. The update still counts as handled; send the PDF again
+to retry, which resumes a post that stopped halfway and does not upload the file a second time.
+
+### `/check` {#check-command}
+
+```text
+/check
+```
+
+Run the [folder check](#the-folder-check) now, as a text message in the chat. It is the weekly
+check, started from the chat ([why](../explanation/decisions.md#checking-the-folder-now)): the
+same selection ([`source.pattern`](configuration.md#file-selection),
+[`source.max_age_days`](configuration.md#file-selection)), the same rules for new, seen and
+already sent files, one post per new file, oldest first, each recorded. It takes no arguments;
+text after the command is ignored (there is no `force`: use [`once --force`](#once) to send a
+file again).
+
+- **New files**, while [`bot.ask_for_note`](configuration.md#bot) is on (the default): one
+  [question for a note](configuration.md#questions-for-a-note) per file, oldest first, then the
+  answer [`bot.check_asked`](configuration.md#bot) (default `2 neue Dateien gefunden. Die Beiträge
+  kommen, sobald du die Fragen dazu beantwortet hast.`). Each post follows the answer to its
+  question. A file whose content already has an open question counts too, without a second
+  question.
+- **New files**, with `bot.ask_for_note = false`: their posts (page album, message, PDF) are the
+  answer; they go to the chat as usual, not as replies.
+- **Nothing new** (no new file, or only files whose content was posted before, by `/ingest`
+  for example): the bot answers [`bot.check_nothing_new`](configuration.md#bot) (default
+  `Keine neuen Dateien.`).
+- **A failure** is answered with the [error message](configuration.md#errors), as a reply, even
+  if the same error was sent before. The posts before the failure stay posted and recorded; the
+  next `/check`, or the weekly check, continues with the file that failed. The update still
+  counts as handled.
+
+`/check` is not the week's scheduled check: it records nothing about the week, and it never sends
+the ["nothing new" notice](configuration.md#notices). The weekly check still runs at its slot,
+and skips the files `/check` already posted. `/check`, `/ingest` and the weekly check share one
+lock and never run at the same time.

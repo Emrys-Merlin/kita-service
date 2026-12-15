@@ -1,8 +1,9 @@
 """The clock interface. Code never calls ``datetime.now()`` directly, so tests can time travel."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Protocol, Self
 
 
 def to_utc(moment: datetime) -> datetime:
@@ -10,6 +11,23 @@ def to_utc(moment: datetime) -> datetime:
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError(f"naive datetime not allowed: {moment!r}")
     return moment.astimezone(UTC)
+
+
+@dataclass(frozen=True, order=True)
+class IsoWeek:
+    """An ISO calendar week: the year it belongs to and its number (1-53)."""
+
+    year: int
+    week: int
+
+    @classmethod
+    def of(cls, moment: datetime, timezone: tzinfo) -> Self:
+        """The ISO week `moment` falls in, on the calendar of `timezone`."""
+        iso = to_utc(moment).astimezone(timezone).isocalendar()
+        return cls(iso.year, iso.week)
+
+    def __str__(self) -> str:
+        return f"{self.year}-W{self.week:02d}"
 
 
 class Clock(Protocol):

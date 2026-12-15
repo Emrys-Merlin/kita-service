@@ -33,8 +33,9 @@ that brings one back has to answer the points above first.
 The Telegram Bot API is a plain HTTPS API with no registration hoops: a bot from @BotFather and
 the operator's chat ID are enough. Its messages work with the iOS share sheet, which is what the
 manual forwarding needs. kita-service calls the API directly with `httpx` — no bot framework,
-because the bot does very little: it sends the post, and it understands exactly one command,
-[`/ingest`](#ingesting-a-pdf-from-the-phone).
+because the bot does very little: it sends the post, and it understands two commands,
+[`/ingest`](#ingesting-a-pdf-from-the-phone) and [`/check`](#checking-the-folder-now), plus a
+help text.
 
 Telegram limits what "one post" can be:
 
@@ -51,13 +52,24 @@ The weekly PDF rarely reaches pCloud by itself: usually it arrives on the operat
 as an e-mail attachment or a chat message. Then the operator sends it to the bot as a document with
 the caption `/ingest`. kita-service uploads it to pCloud — into the base folder, where the weekly
 check looks, under a name that starts with the calendar week — and sends the usual post back at
-once: album, message and PDF, ready to forward.
+once: album, message and PDF, ready to forward. The same works from a shell with
+[`kita-service ingest --pdf FILE`](../reference/cli.md#ingest), which is how the upload and the
+post are built and tested without any chat.
 
-- **pCloud stays the one archive.** The ingested file lands in the same folder as every other
-  week's file, so nothing exists only in a chat history, and the weekly check sees the file too.
+- **pCloud stays the one archive.** The ingested file lands directly in the base folder, next to
+  every other week's file, so nothing exists only in a chat history, and the weekly check sees
+  the file too. No subfolder per week: the folder check looks at the base folder only.
+- **A name that sorts and never collides.** The name is a template, by default the ISO week at the
+  time of the ingest plus the original name (`2026-KW51_Wochenplan.pdf`), so the folder reads in
+  order. A name that is taken gets a counter (`_2`, `_3`, …): an ingest never overwrites a file
+  and never fails because of a name.
 - **Nothing is sent twice.** The post for an ingested file is recorded in the state database like
   a weekly one, under the file's SHA-256. When the weekly check later sees the same file in
-  the folder, it finds the post and sends nothing.
+  the folder, it finds the post and sends nothing. The upload is recorded as well, so sending
+  the PDF again after a failed post resumes the post without a second copy in pCloud.
+- **Posts are per file, not per week.** An ingest does not stand in for the week's check: the
+  check still runs on its schedule and posts every other new file in the folder — one that
+  someone put there by hand, for example. It only skips the ingested one.
 - **Only the operator.** A Telegram bot can be found and messaged by anyone. kita-service acts
   only on messages from the configured chat and ignores everyone else without answering.
 - **Long polling, not a webhook.** kita-service asks Telegram for new messages (`getUpdates`)
@@ -66,6 +78,51 @@ once: album, message and PDF, ready to forward.
 
 Telegram lets a bot download files of at most 20 MB, so a larger PDF has to reach pCloud another
 way.
+
+## Checking the folder now
+
+Files also reach the pCloud folder without the bot: the operator puts them there by hand (with
+the pCloud app on the phone, for example), or something else syncs them in. On its own, such a
+file is only picked up by the next weekly check, possibly days later. So the operator can send
+`/check` in the same chat they use for `/ingest`, right after dropping the file, and the folder
+check runs at once.
+
+`/ingest` does not cover this: the file is already in pCloud — sending it to the bot would upload
+a second copy under a name with a counter — and it may not be on the phone as a file at all.
+
+- **No new behaviour, only a trigger.** `/check` runs exactly the weekly check: the same
+  selection, the same "new" and "already posted" rules, one post per new file, oldest first,
+  under the same lock as the weekly check and `/ingest`. It takes no arguments; sending a file
+  again stays `once --force` on the command line.
+- **It is not the week's check.** The scheduled check still runs at its slot, and the weekly
+  "nothing new" notice comes only from it. Files that `/check` posted are seen by then and not
+  posted again. An empty `/check` gets a short answer of its own instead.
+
+So the bot stays a small tool, not a general chat bot.
+
+## Asking for a note before posting
+
+A post's message can carry a short **note** — `KW 50/2026 Sommerfest` — that tells the group
+what this week's PDF is about. With `/ingest` the operator gives it with the command. A file the
+folder check finds on its own had no way to get one, and those are exactly the files the operator
+did not just handle by hand. So before the service posts a file the folder check found, it asks:
+page 1 as a photo, a question, and a button for "no note".
+
+- **A button plus a reply, not a form.** Telegram has no message with both a button and a text
+  field. A button alone cannot carry text, and a free text message alone would be ambiguous with
+  several open questions. So the "no note" answer is an inline button, and the note is a normal
+  reply to the question: the reply names the question it answers, which also tells two files
+  apart.
+- **Not reactions.** A 👍/👎 on the question would be quicker, but bots receive reactions less
+  reliably (they are not delivered in every chat), and a reaction cannot carry a note anyway. A
+  labelled button is clearer.
+- **Page 1 as the question.** The operator sees which file it is about — and, with the stamp on,
+  how its pages will look — without opening anything.
+- **Never blocking.** An unanswered question gets one reminder and then posts without a note. A
+  busy week still gets its post, just without the note; the times are configurable.
+- **Only where someone can answer.** The question needs the bot that reads the chat. `once` on the
+  command line and `/ingest` never ask, and `bot.ask_for_note = false` restores posting right
+  away.
 
 ## pCloud through rclone
 
@@ -93,8 +150,13 @@ folder gets its own post**, oldest first.
 - **A quiet week is visible.** If a week brings no new file and nothing was ingested, the bot
   sends one short notice instead of staying silent, so the operator knows the check ran.
 
-The file's identity is the SHA-256 of the fetched bytes, not a hash from the remote, so it does
-not depend on which hashes a storage backend supports.
+"New" means not seen by an earlier check: kita-service remembers every listing entry it dealt
+with (path, size and modification time), so a seen file is not even fetched again, while a file
+replaced in place counts as new. What is never posted twice, though, is the content: a post
+belongs to the file's SHA-256, not to a week or a name. That is what lets an ingested file, or
+the same PDF uploaded twice under different names, be recognised and skipped. The SHA-256 is
+computed from the fetched bytes, not taken from the remote, so it does not depend on which
+hashes a storage backend supports.
 
 ## A long-running service with a reconcile loop
 
@@ -102,9 +164,10 @@ kita-service runs the same way as its sibling project odin: one rootless podman 
 started by a systemd Quadlet unit, that stays up and checks on every tick what is due, given the
 config, the state database and the current time. It never "sleeps until Monday". The reasons:
 
-- **Catch-up.** If the host was off at the scheduled time, the next tick sees that this week's
-  post is still missing and sends it — within a configurable grace period, so a week-old post is
-  not sent out of the blue.
+- **Catch-up.** If the host was off at the scheduled time, the next tick sees that the week's
+  folder check has not completed and runs it — within a configurable catch-up window, so files
+  are not posted days late out of the blue. A window that ends without a completed check is
+  reported once; the files wait for the next week's check.
 - **Exactly once.** Every sent message is recorded in the state database, together with the
   source file's identity. A retry, a restart or a catch-up never sends the same thing twice; a
   run that failed halfway continues where it stopped.
@@ -140,5 +203,5 @@ pattern and the age limit left configurable.
 
 - Any automated posting to WhatsApp (no WAHA, Baileys, whatsmeow or Cloud API).
 - Any upload to iCloud (Drive or Photos).
-- A general chat bot. The bot knows `/ingest` and a help text; it does not answer anyone but the
-  configured chat.
+- A general chat bot. The bot knows `/ingest`, `/check`, a help text and the answers to its own
+  question for a note; it does not answer anyone but the configured chat.

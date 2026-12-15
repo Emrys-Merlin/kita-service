@@ -9,7 +9,7 @@ import pytest
 from fakes import FakeRenderer, FakeSource, tiny_jpeg
 from PIL import Image
 
-from kita_service import cli
+from kita_service import pipeline
 from kita_service.cli import main
 from kita_service.clock import FixedClock
 from kita_service.render import RenderError
@@ -141,8 +141,8 @@ def test_send_without_pdf(workdir: Path) -> None:
 
 def test_send_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source = FakeSource()
-    source.add("b.pdf", NOW - timedelta(hours=1))
-    source.add("a.pdf", NOW - timedelta(days=1))
+    source.add("b.pdf", NOW - timedelta(hours=1), b"%PDF b")
+    source.add("a.pdf", NOW - timedelta(days=1), b"%PDF a")
     telegram = FakeTelegramClient()
     env = {**remote_env(workdir), **TELEGRAM_ENV}
     assert main(["once"], env, FakeRenderer(2), source, CLOCK, telegram) == 0
@@ -158,23 +158,32 @@ def test_send_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert out.index("Sent a.pdf: 3 message(s)") < out.index("Sent b.pdf: 3 message(s)")
 
 
-def test_send_checks_every_post_first(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A page over Telegram's limits in the second file means nothing is sent at all."""
+def test_send_too_large_second_file(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A page over Telegram's limits in the second file stops the run before that file's post;
+    the first file's post is out and recorded, so the next run does not send it again."""
     source = FakeSource()
-    source.add("a.pdf", NOW - timedelta(days=1))
-    source.add("b.pdf", NOW - timedelta(hours=1))
+    source.add("a.pdf", NOW - timedelta(days=1), b"%PDF a")
+    source.add("b.pdf", NOW - timedelta(hours=1), b"%PDF b")
 
     class BigSecond(FakeRenderer):
+        big = True
+
         def render(self, pdf: Path, out_dir: Path, dpi: int, jpeg_quality: int) -> list[Path]:
-            self.image = tiny_jpeg(6000, 6000) if pdf.name == "b.pdf" else tiny_jpeg()
+            large = self.big and pdf.name == "b.pdf"
+            self.image = tiny_jpeg(6000, 6000) if large else tiny_jpeg()
             return super().render(pdf, out_dir, dpi, jpeg_quality)
 
     telegram = FakeTelegramClient()
     env = {**remote_env(workdir), **TELEGRAM_ENV}
-    assert main(["once"], env, BigSecond(2), source, CLOCK, telegram) == 1
-    assert telegram.calls == []
+    renderer = BigSecond(2)
+    assert main(["once"], env, renderer, source, CLOCK, telegram) == 1
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup", "sendDocument", "sendMessage"]
+    assert [c.files[-1].name for c in telegram.calls[:2]] == ["page-2.jpg", "a.pdf"]
     err = capsys.readouterr().err
     assert "cannot send the post: page-1.jpg is 6000x6000 px" in err
+    renderer.big = False
+    assert main(["once"], env, renderer, source, CLOCK, telegram) == 0
+    assert [c.files[-1].name for c in telegram.calls[3:]] == ["page-2.jpg", "b.pdf"]
 
 
 def test_send_telegram_failure(capsys: pytest.CaptureFixture[str]) -> None:
@@ -183,9 +192,12 @@ def test_send_telegram_failure(capsys: pytest.CaptureFixture[str]) -> None:
     telegram.error = TelegramError("sendDocument", "Request Entity Too Large", 413)
     code = main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, FakeRenderer(3), None, CLOCK, telegram)
     assert code == 1
-    assert [c.method for c in telegram.calls] == ["sendMediaGroup"]
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup", "sendMessage"]
+    assert telegram.calls[1].text == (
+        "⚠️ kita-service: send failed — telegram sendDocument failed 413: Request Entity Too Large"
+    )
     err = capsys.readouterr().err
-    assert "telegram sendDocument failed 413: Request Entity Too Large" in err
+    assert "send failed: telegram sendDocument failed 413: Request Entity Too Large" in err
 
 
 def test_dry_run_writes_plan(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -269,6 +281,42 @@ def test_check_config_invalid(workdir: Path, capsys: pytest.CaptureFixture[str])
     assert "render.dpii" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("text", ["{{ note }}", "{% if %}"])
+def test_check_config_bad_bot_answer(
+    workdir: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    (workdir / "config.toml").write_text(f'[bot]\ncheck_nothing_new = "{text}"\n')
+    assert main(["check-config"], {}) == 2
+    assert "bot.check_nothing_new" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("toml", "key"),
+    [
+        ('note_question = "{{ datum }}"', "bot.note_question"),
+        ('note_reminder = "{% if %}"', "bot.note_reminder"),
+        ('note_timeout = "6h"', "bot.note_timeout"),
+    ],
+)
+def test_check_config_bad_note_settings(
+    workdir: Path, capsys: pytest.CaptureFixture[str], toml: str, key: str
+) -> None:
+    (workdir / "config.toml").write_text(f"[bot]\n{toml}\n")
+    assert main(["check-config"], {}) == 2
+    assert key in capsys.readouterr().err
+
+
+def test_check_config_note_line(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check-config"], {}) == 0
+    assert (
+        "the folder check asks for a note first, reminds after 6h, posts without one after 12h"
+        in capsys.readouterr().out
+    )
+    (workdir / "config.toml").write_text("[bot]\nask_for_note = false\n")
+    assert main(["check-config"], {}) == 0
+    assert "the folder check posts without asking for a note" in capsys.readouterr().out
+
+
 def test_bad_log_level(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["check-config"], {"KITA_LOG_LEVEL": "loud"}) == 2
     assert "KITA_LOG_LEVEL" in capsys.readouterr().err
@@ -320,6 +368,33 @@ def test_dry_run_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) 
     ]
 
 
+def test_dry_run_reports_would_ask(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1), b"a")
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert "Dry run: a.pdf: would post" in out
+    assert (
+        "Dry run: a.pdf: would ask for a note first (in run's folder check; once posts without "
+        "asking)" in out
+    )
+    (workdir / "config.toml").write_text("[bot]\nask_for_note = false\n")
+    assert main(["once", "--dry-run"], remote_env(workdir), FakeRenderer(1), source, CLOCK) == 0
+    assert "would ask" not in capsys.readouterr().out
+
+
+def test_once_never_asks(workdir: Path) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1), b"a")
+    telegram = FakeTelegramClient()
+    env = {**remote_env(workdir), **TELEGRAM_ENV}
+    assert main(["once"], env, FakeRenderer(1), source, CLOCK, telegram) == 0
+    assert [(c.method, c.buttons) for c in telegram.calls] == [
+        ("sendPhoto", ()),
+        ("sendDocument", ()),
+    ]
+
+
 def test_dry_run_same_stem_gets_own_folder(workdir: Path) -> None:
     source = FakeSource()
     source.add("plan.pdf", NOW - timedelta(days=2))
@@ -333,8 +408,8 @@ def test_dry_run_nothing_on_remote(workdir: Path, capsys: pytest.CaptureFixture[
     source = FakeSource()
     source.add("old.pdf", NOW - timedelta(days=15))
     renderer = FakeRenderer()
-    assert main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK) == 1
-    assert "no file matching '*.pdf' modified in the last 14 day(s)" in capsys.readouterr().err
+    assert main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK) == 0
+    assert "Dry run: 0 file(s) on the remote\nDry run: nothing new\n" in capsys.readouterr().out
     assert renderer.calls == []
 
 
@@ -545,7 +620,7 @@ def test_stamp_text_gets_caption_and_page(workdir: Path) -> None:
         STAMP_ON + 'pages = "all"\ntext = "{{ caption }} {{ page }}/{{ pages }} {{ file_name }}"\n'
     )
     seen: list[str] = []
-    real = cli.stamp_pages
+    real = pipeline.stamp_pages
 
     def spy(pages, text_for, which, style, quality):
         seen.extend(text_for(n) for n in range(1, len(pages) + 1))
@@ -553,7 +628,7 @@ def test_stamp_text_gets_caption_and_page(workdir: Path) -> None:
 
     renderer = FakeRenderer(2, image=real_jpeg())
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(cli, "stamp_pages", spy)
+        mp.setattr(pipeline, "stamp_pages", spy)
         assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, renderer, None, CLOCK) == 0
     assert seen == ["KW 51/2026 1/2 in", "KW 51/2026 2/2 in"]
 
@@ -575,8 +650,11 @@ def test_stamp_unreadable_page_fails_run(workdir: Path, capsys: pytest.CaptureFi
     renderer = FakeRenderer(1, image=b"not a jpeg")
     code = main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, renderer, None, CLOCK, telegram)
     assert code == 1
-    assert "stamp: cannot read page image" in capsys.readouterr().err
-    assert telegram.calls == []
+    assert "stamp failed: stamp: cannot read page image" in capsys.readouterr().err
+    (call,) = telegram.calls
+    assert call.method == "sendMessage"
+    assert call.text is not None
+    assert call.text.startswith("⚠️ kita-service: stamp failed — stamp: cannot read page image")
 
 
 def test_check_config_stamp_off(capsys: pytest.CaptureFixture[str]) -> None:

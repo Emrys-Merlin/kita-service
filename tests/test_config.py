@@ -1,20 +1,26 @@
+from datetime import time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from kita_service.config import (
+    BOT_TEXTS,
     Config,
     ConfigError,
     RcloneLocation,
     RenderConfig,
+    ScheduleConfig,
     SourceConfig,
     TelegramConfig,
     TelegramSettings,
     config_path,
+    format_duration,
+    health_port,
     load_config,
     log_level,
     parse_config,
+    parse_duration,
     rclone_location,
     telegram_settings,
     work_dir,
@@ -306,3 +312,218 @@ def test_stamp_only_variables_not_in_message(variable: str) -> None:
         ConfigError, match=rf"message\.template: unknown template variable.*{variable}"
     ):
         parse_config({"message": {"template": f"{{{{ {variable} }}}}"}})
+
+
+def test_errors_and_notices_defaults() -> None:
+    config = parse_config({})
+    assert config.errors.template.source == "⚠️ kita-service: {{ step }} failed — {{ error }}"
+    assert config.notices.nothing_new.source == "Diese Woche keine neue PDF gefunden."
+
+
+def test_errors_and_notices_values() -> None:
+    config = parse_config(
+        {
+            "errors": {"template": "Fehler bei {{ step }} ({{ date }}): {{ error }}"},
+            "notices": {"nothing_new": "KW {{ iso_week }}/{{ iso_year }}: nichts Neues"},
+        }
+    )
+    assert config.errors.template.where == "errors.template"
+    assert config.notices.nothing_new.where == "notices.nothing_new"
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        ({"notices": {"nothing_new": "{{ file_name }}"}}, r"notices\.nothing_new: unknown"),
+        ({"notices": {"nothing_new": "{{ step }}"}}, r"notices\.nothing_new: unknown"),
+        ({"notices": {"nothing_new": "{% if %}"}}, r"notices\.nothing_new: template syntax"),
+        ({"notices": {"nothing_new": 1}}, r"notices\.nothing_new: must be a string"),
+        ({"notices": {"nothing": "x"}}, r"notices\.nothing"),
+        ({"errors": {"template": "{{ pages }}"}}, r"errors\.template: unknown"),
+        ({"errors": {"template": "{{ caption }}"}}, r"errors\.template: unknown"),
+        ({"errors": {"template": "x" * 4097}}, r"errors\.template: the text is 4097"),
+        ({"errors": {"text": "x"}}, r"errors\.text"),
+        ({"errors": "x"}, r"errors: must be a table"),
+    ],
+)
+def test_errors_and_notices_invalid(data: dict, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config(data)
+
+
+def test_schedule_defaults() -> None:
+    schedule = parse_config({}).schedule
+    assert schedule == ScheduleConfig()
+    assert (schedule.weekday, schedule.weekday_name, schedule.at) == (7, "sunday", time(18, 0))
+    assert schedule.catch_up == timedelta(hours=48)
+    assert schedule.retry_interval == timedelta(minutes=30)
+    assert schedule.tick == timedelta(seconds=60)
+
+
+def test_schedule_values() -> None:
+    schedule = parse_config(
+        {
+            "schedule": {
+                "weekday": " Monday ",
+                "time": "07:05",
+                "catch_up": "1d12h",
+                "retry_interval": "1h30m",
+                "tick": "10s",
+            }
+        }
+    ).schedule
+    assert schedule == ScheduleConfig(
+        weekday=1,
+        at=time(7, 5),
+        catch_up=timedelta(hours=36),
+        retry_interval=timedelta(minutes=90),
+        tick=timedelta(seconds=10),
+    )
+
+
+@pytest.mark.parametrize(
+    ("schedule", "match"),
+    [
+        ({"weekday": "mon"}, "schedule.weekday: must be one of monday"),
+        ({"weekday": 1}, "schedule.weekday"),
+        ({"time": "24:00"}, r"schedule.time: must be HH:MM"),
+        ({"time": "7:00"}, r"schedule.time: must be HH:MM"),
+        ({"time": 1800}, r"schedule.time"),
+        ({"catch_up": "48"}, "schedule.catch_up: must be a duration"),
+        ({"catch_up": "0h"}, "schedule.catch_up: must be more than 0 and less than 7 days"),
+        ({"catch_up": "7d"}, "schedule.catch_up: must be more than 0 and less than 7 days"),
+        ({"retry_interval": "0s"}, "schedule.retry_interval: must be more than 0"),
+        ({"tick": "2h"}, "schedule.tick: must be between 1s and 1h"),
+        ({"tick": "0s"}, "schedule.tick: must be between 1s and 1h"),
+        ({"every": "week"}, "schedule: unknown key"),
+    ],
+)
+def test_schedule_invalid(schedule: dict[str, object], match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"schedule": schedule})
+
+
+def test_durations() -> None:
+    assert parse_duration("2d3h4m5s", "x") == timedelta(days=2, hours=3, minutes=4, seconds=5)
+    assert format_duration(timedelta(hours=48)) == "48h"
+    assert format_duration(timedelta(minutes=90)) == "1h30m"
+    assert format_duration(timedelta()) == "0s"
+
+
+def test_health_port() -> None:
+    assert health_port({}) == 8081
+    assert health_port({"KITA_HEALTH_PORT": " 9000 "}) == 9000
+    assert health_port({"KITA_HEALTH_PORT": "0"}) == 0
+    for bad in ("-1", "65536", "http"):
+        with pytest.raises(ConfigError, match="KITA_HEALTH_PORT"):
+            health_port({"KITA_HEALTH_PORT": bad})
+
+
+# --- [bot] ---------------------------------------------------------------------------------------
+
+
+def test_bot_defaults() -> None:
+    bot = parse_config({}).bot
+    assert bot.enabled
+    assert bot.poll_timeout == timedelta(seconds=50)
+    assert bot.received.render({}) == "PDF erhalten, wird hochgeladen …"
+    assert bot.help.render({}).startswith("Schick mir eine PDF")
+    assert "\n/check – " in bot.help.render({})
+    assert bot.check_nothing_new.render({}) == "Keine neuen Dateien."
+    for key in BOT_TEXTS:
+        assert bot.text(key).where == f"bot.{key}"
+
+
+def test_bot_note_defaults() -> None:
+    bot = parse_config({}).bot
+    assert bot.ask_for_note
+    assert (bot.note_reminder_after, bot.note_timeout) == (timedelta(hours=6), timedelta(hours=12))
+    values = {"file_name": "Plan", "pages": 3, "remaining": "6 Stunden", "count": 2}
+    assert bot.note_question.render(values) == (
+        "Neue Datei: Plan (3 Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe "
+        "auf „Ohne Notiz“."
+    )
+    assert bot.no_note_button.render(values) == "Ohne Notiz"
+    assert bot.no_note_toast.render(values) == "Wird ohne Notiz gesendet."
+    assert bot.note_reminder.render(values) == (
+        "Noch keine Antwort – ohne Notiz wird die Datei in 6 Stunden gesendet."
+    )
+    assert bot.note_too_late.render(values) == "Diese Datei wurde schon gesendet."
+    assert bot.check_asked.render(values).startswith("2 neue Dateien gefunden.")
+
+
+def test_bot_note_values() -> None:
+    bot = parse_config(
+        {
+            "bot": {
+                "ask_for_note": False,
+                "note_reminder_after": "30m",
+                "note_timeout": "1h",
+                "note_reminder": "",
+                "note_question": "{{ file_name }}: {{ pages }}",
+            }
+        }
+    ).bot
+    assert not bot.ask_for_note
+    assert (bot.note_reminder_after, bot.note_timeout) == (
+        timedelta(minutes=30),
+        timedelta(hours=1),
+    )
+    assert bot.note_reminder.render({}) == ""
+    assert bot.note_question.render({"file_name": "a", "pages": 1}) == "a: 1"
+
+
+def test_bot_values() -> None:
+    bot = parse_config(
+        {"bot": {"enabled": False, "poll_timeout": "2m", "help": "", "too_large": "{{ date }}"}}
+    ).bot
+    assert not bot.enabled
+    assert bot.poll_timeout == timedelta(minutes=2)
+    assert bot.help.render({}) == ""
+    assert bot.too_large.source == "{{ date }}"
+
+
+@pytest.mark.parametrize(
+    ("bot", "match"),
+    [
+        ({"enabled": "yes"}, r"bot\.enabled: must be true or false"),
+        ({"poll_timeout": "0s"}, r"bot\.poll_timeout: must be between 1s and 5m, got 0s"),
+        ({"poll_timeout": "6m"}, r"bot\.poll_timeout: must be between 1s and 5m"),
+        ({"poll_timeout": 50}, r"bot\.poll_timeout: must be a duration"),
+        ({"help": "{{ note }}"}, r"bot\.help: unknown template variable\(s\) note"),
+        ({"already_sent": "{% if %}"}, r"bot\.already_sent: template syntax error"),
+        ({"received": "x" * 5000}, r"bot\.received: the text is 5000 characters long"),
+        ({"check_nothing_new": "{{ step }}"}, r"bot\.check_nothing_new: unknown template variable"),
+        ({"check_nothing_new": "{% if %}"}, r"bot\.check_nothing_new: template syntax error"),
+        ({"hello": "x"}, r"bot: unknown key\(s\) bot\.hello"),
+        ({"ask_for_note": 1}, r"bot\.ask_for_note: must be true or false"),
+        ({"note_reminder_after": "0s"}, r"bot\.note_reminder_after: must be more than 0"),
+        (
+            {"note_timeout": "6h"},
+            r"bot\.note_timeout: must be longer than bot\.note_reminder_after",
+        ),
+        (
+            {"note_reminder_after": "2h", "note_timeout": "1h"},
+            r"bot\.note_timeout: must be longer than bot\.note_reminder_after \(2h\), got 1h",
+        ),
+        ({"note_timeout": "soon"}, r"bot\.note_timeout: must be a duration"),
+        (
+            {"note_question": "{{ note }}"},
+            r"bot\.note_question: unknown template variable\(s\) note",
+        ),
+        ({"note_question": "{{ remaining }}"}, r"bot\.note_question: unknown template variable"),
+        ({"note_question": "{% if %}"}, r"bot\.note_question: template syntax error"),
+        ({"note_question": ""}, r"bot\.note_question: must not be empty"),
+        ({"note_question": "x" * 1100}, r"bot\.note_question: the text is 1100 characters long"),
+        ({"note_reminder": "{{ count }}"}, r"bot\.note_reminder: unknown template variable"),
+        ({"note_reminder": "{{ remaining"}, r"bot\.note_reminder: template syntax error"),
+        ({"no_note_button": ""}, r"bot\.no_note_button: must not be empty"),
+        ({"no_note_button": "{{ file_name }}"}, r"bot\.no_note_button: unknown template variable"),
+        ({"no_note_toast": "x" * 201}, r"bot\.no_note_toast: the text is 201 characters long"),
+        ({"note_too_late": "{{ pages }}"}, r"bot\.note_too_late: unknown template variable"),
+        ({"check_asked": "{{ remaining }}"}, r"bot\.check_asked: unknown template variable"),
+    ],
+)
+def test_bot_errors(bot: dict, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        parse_config({"bot": bot})
