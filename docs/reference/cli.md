@@ -19,33 +19,56 @@ Without a command, `kita-service` prints its usage and exits with 2.
 ### `once`
 
 ```sh
-kita-service once [--dry-run] [--pdf PATH] [--out DIR]
+kita-service once [--dry-run] [--force] [--pdf PATH] [--out DIR]
 ```
 
-Run the pipeline once: fetch, render and send one Telegram post per file.
+Run the folder check once: fetch every new file, render it and send one Telegram post per file.
 
 | Option | Effect |
 |---|---|
-| `--dry-run` | Fetch and render, write the pages, the message and the plan of the post to `--out`; send nothing and record nothing. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
-| `--pdf PATH` | Use this local PDF instead of fetching from the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
+| `--dry-run` | Fetch and render, write the pages, the message and the plan of each post to `--out`; send nothing and record nothing. The [state database](state-database.md) is read, not written (and not created if missing). `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
+| `--force` | Post again: every current candidate, even if it was seen or already sent (with `--pdf`: that file). Each forced send is a new post. |
+| `--pdf PATH` | Post this local PDF instead of checking the remote. The remote is not contacted, and `KITA_RCLONE_REMOTE` is not needed. |
 | `--out DIR` | Folder for the rendered pages and the message. Default `out/` with `--dry-run`, otherwise `KITA_WORK_DIR/pages/`. Created if missing. |
+
+#### The folder check
 
 Without `--pdf`, the command lists the remote folder
 ([`KITA_RCLONE_REMOTE`, `KITA_RCLONE_PATH`](configuration.md#environment-variables)), selects
 the candidates as described in [File selection](configuration.md#file-selection), and prints
-`N file(s) on the remote` (`Dry run: N file(s) on the remote` with `--dry-run`). For each
-candidate, oldest first, it copies the file into `KITA_WORK_DIR` and prints
+`N file(s) on the remote` (`Dry run: N file(s) on the remote` with `--dry-run`). Then, for each
+candidate, oldest first, it looks the file up in the [state database](state-database.md)
+(`KITA_DB`):
+
+| The file is … | What happens | Printed |
+|---|---|---|
+| **seen**: the same path, size and modification time was dealt with by an earlier run | Not fetched, nothing sent. | `PATH: skipped, seen on DATE` |
+| **already sent**: fetched, and a completed post with the same SHA-256 exists (an ingested file, or the same content under another name) | Recorded as seen, nothing sent. | `PATH: skipped, already sent on DATE` |
+| **new** | Fetched, rendered and posted, then recorded as seen. | `Sent NAME: N message(s)` |
+
+`DATE` is in the config's [`timezone`](configuration.md#config-file), as
+`YYYY-MM-DD HH:MM TZ`; with `--dry-run` the lines start with `Dry run: ` and read `would skip`
+instead of `skipped`, and nothing is recorded. A file replaced in place (same path, other size or modification time) counts as new; if its content
+was posted before, it is then skipped as already sent. If no candidate was posted, the command
+prints `nothing new` and exits with 0, also when no file matches the selection at all.
+
+Each fetched file is copied into `KITA_WORK_DIR`, and the command prints
 
 ```text
 Fetched PATH (SIZE bytes, modified YYYY-MM-DD HH:MM TZ)
   sha256 HEX
 ```
 
-with the modification time in the config's [`timezone`](configuration.md#config-file), then
-renders it into `DIR/NAME/`, where `NAME` is the file name without its extension. A second file
-with the same `NAME` in one run gets `NAME-2`, `NAME-3`, … No candidate fails with
-`no file matching '*.pdf' modified in the last 14 day(s) on the remote` (with the configured
-pattern and age) and exit code 1. With `--pdf`, the pages go straight into `DIR`.
+with the modification time in the config's timezone. A new file is rendered into `DIR/NAME/`,
+where `NAME` is the file name without its extension. A second file with the same `NAME` in one
+run gets `NAME-2`, `NAME-3`, …
+
+With `--force`, every candidate is fetched and posted again, seen or not; each forced send is a
+new post. With `--pdf`, the local file is posted the same way, with the same check against
+earlier posts (`PATH: skipped, already sent on DATE` unless `--force`), but it is not recorded as
+a seen remote file; its pages go straight into `DIR`.
+
+#### Rendering
 
 Before rendering into a folder, `page-*.jpg` files already in it are removed; other files stay.
 The pages are written as `page-N.jpg` in page order, and the command prints their names. pdftoppm
@@ -76,10 +99,10 @@ touched.
 
 Without `--dry-run`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are
 [required](configuration.md#environment-variables); missing, the command exits with 2 before it
-fetches or renders anything. After rendering every file, it checks all posts against
-[Telegram's limits](configuration.md#telegram-calls) — one failure sends nothing at all — and then
-sends one post per file, oldest first: the pages as album(s), then the PDF. For each file it
-prints
+fetches or renders anything. Each new file is posted on its own, oldest first, right after it is
+rendered: the post is checked against [Telegram's limits](configuration.md#telegram-calls) — a
+failure sends nothing of that post — and then sent: the pages as album(s), then the PDF. For each
+file it prints
 
 ```text
 Sent NAME: N message(s)
@@ -88,13 +111,22 @@ Sent NAME: N message(s)
 The message is the caption of the very first item of the post (the first photo); an empty
 message means no caption.
 
-!!! warning "Sends again on every call"
-    `once` does not remember what it sent yet. Each call without `--dry-run` sends a post for
-    **every** candidate on the remote (or for `--pdf`), even if the same file was posted before.
-    Skipping files that were already posted arrives with
-    [#6](https://github.com/Emrys-Merlin/kita-service/issues/6).
+Every message is recorded in the [state database](state-database.md#messages) right after
+Telegram confirmed it. A failure stops the command (exit code 1): the files before it stay posted
+and are not sent again; the failed file stays unseen. The next run fetches it again and resumes
+its post: it sends only the messages that are missing — never the caption a second time — and
+prints
+
+```text
+PATH: resuming the post started on DATE, K of N step(s) already sent
+```
 
 #### The plan (`--dry-run`)
+
+With `--dry-run`, each file that would be posted is rendered as above and reported as
+`Dry run: PATH: would post` (`would post again` with `--force` for a file that was already
+sent). For a post that stopped halfway, the line before it reads
+`Dry run: PATH: would resume the post started on DATE, K of N step(s) already sent`.
 
 With `--dry-run`, next to the pages of each file the command writes `plan.txt`, the messages the
 post would be, one line each, then the caption, and prints it under
@@ -164,7 +196,7 @@ pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issu
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, no file on the remote matches the [file selection](configuration.md#file-selection), the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. |
 | 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), or a `--pdf` file that does not exist. |
 
 ## Bot commands

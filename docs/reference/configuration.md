@@ -47,15 +47,18 @@ see [below](#environment-variables)); subfolders are not searched. A file is a c
 name matches `source.pattern` (a shell-style glob: `*`, `?`, `[…]`) and it was modified at most
 `source.max_age_days` days before now, measured from the current time, not from a calendar
 week. Candidates are handled oldest first by modification time; files with the same time are
-ordered by name. No candidate is an error (exit code 1).
+ordered by name. Having no candidate is not an error: the check simply finds nothing new.
 
 The age limit keeps a first run over a folder with years of PDFs from posting all of them. Keep it
 well above one week: a file uploaded just after one weekly check is already about seven days old
 at the next one, more if that check runs late. A generous limit costs nothing, because a file that
 was already posted is never posted again.
-Which candidates are new, that is not posted by an earlier run, is decided by the state database
-([#6](https://github.com/Emrys-Merlin/kita-service/issues/6)); until then a dry run handles every
-candidate.
+
+Which candidates are new is decided by the [state database](state-database.md): a candidate seen
+by an earlier check (same path, size and modification time) is not fetched again, and one whose
+content (SHA-256) was already posted is not posted again ([`once`](cli.md#the-folder-check)).
+Files outside the selection are never recorded, so raising the age limit later makes older files
+candidates again.
 
 ### Message
 
@@ -108,6 +111,7 @@ Each later issue adds its own keys here.
 | `KITA_LOG_LEVEL` | `INFO` | Log level: `DEBUG`, `INFO`, `WARNING` or `ERROR` (case-insensitive). Logs go to stdout. Any other value is a configuration error (exit code 2). |
 | `KITA_RCLONE_REMOTE` | *(none)* | The rclone remote with the PDFs, as rclone writes it, for example `pcloud:`. Required to fetch from the remote; missing, it is a configuration error (exit code 2) unless `once --pdf` is given. The prefix is `KITA_` because rclone reads `RCLONE_*` variables as its own flags. |
 | `KITA_RCLONE_PATH` | empty | The base folder on the remote, for example `Kita/Plan`. Empty means the remote's root. Leading and trailing `/` are ignored. |
+| `KITA_DB` | `kita-service.db` in the working directory | Path of the [state database](state-database.md), an SQLite file. Created (with its tables) if missing; its folder must exist. `once --dry-run` only reads it. The container image sets it ([below](#environment-variables-set-by-the-container-image)). |
 | `KITA_WORK_DIR` | `kita-service/work` in the system temp folder | Where fetched PDFs are copied, and where `once` without `--dry-run` renders the pages (`KITA_WORK_DIR/pages/`). The container image sets it ([below](#environment-variables-set-by-the-container-image)). |
 | `TELEGRAM_BOT_TOKEN` | *(none)* | The bot's token from @BotFather (`123456:ABC…`). Required to send; `once --dry-run` and `check-config` work without it. Missing or malformed, it is a configuration error (exit code 2). It is never printed or logged. |
 | `TELEGRAM_CHAT_ID` | *(none)* | The chat the posts go to: a numeric chat ID (`123456789`, negative for groups) or `@channelname`. Required to send, like `TELEGRAM_BOT_TOKEN`. |

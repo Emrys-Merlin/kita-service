@@ -9,7 +9,7 @@ import pytest
 from fakes import FakeRenderer, FakeSource, tiny_jpeg
 from PIL import Image
 
-from kita_service import cli
+from kita_service import pipeline
 from kita_service.cli import main
 from kita_service.clock import FixedClock
 from kita_service.render import RenderError
@@ -141,8 +141,8 @@ def test_send_without_pdf(workdir: Path) -> None:
 
 def test_send_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source = FakeSource()
-    source.add("b.pdf", NOW - timedelta(hours=1))
-    source.add("a.pdf", NOW - timedelta(days=1))
+    source.add("b.pdf", NOW - timedelta(hours=1), b"%PDF b")
+    source.add("a.pdf", NOW - timedelta(days=1), b"%PDF a")
     telegram = FakeTelegramClient()
     env = {**remote_env(workdir), **TELEGRAM_ENV}
     assert main(["once"], env, FakeRenderer(2), source, CLOCK, telegram) == 0
@@ -158,23 +158,31 @@ def test_send_from_remote(workdir: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert out.index("Sent a.pdf: 3 message(s)") < out.index("Sent b.pdf: 3 message(s)")
 
 
-def test_send_checks_every_post_first(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A page over Telegram's limits in the second file means nothing is sent at all."""
+def test_send_too_large_second_file(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A page over Telegram's limits in the second file stops the run before that file's post;
+    the first file's post is out and recorded, so the next run does not send it again."""
     source = FakeSource()
-    source.add("a.pdf", NOW - timedelta(days=1))
-    source.add("b.pdf", NOW - timedelta(hours=1))
+    source.add("a.pdf", NOW - timedelta(days=1), b"%PDF a")
+    source.add("b.pdf", NOW - timedelta(hours=1), b"%PDF b")
 
     class BigSecond(FakeRenderer):
+        big = True
+
         def render(self, pdf: Path, out_dir: Path, dpi: int, jpeg_quality: int) -> list[Path]:
-            self.image = tiny_jpeg(6000, 6000) if pdf.name == "b.pdf" else tiny_jpeg()
+            large = self.big and pdf.name == "b.pdf"
+            self.image = tiny_jpeg(6000, 6000) if large else tiny_jpeg()
             return super().render(pdf, out_dir, dpi, jpeg_quality)
 
     telegram = FakeTelegramClient()
     env = {**remote_env(workdir), **TELEGRAM_ENV}
-    assert main(["once"], env, BigSecond(2), source, CLOCK, telegram) == 1
-    assert telegram.calls == []
+    renderer = BigSecond(2)
+    assert main(["once"], env, renderer, source, CLOCK, telegram) == 1
+    assert [c.files[-1].name for c in telegram.calls] == ["page-2.jpg", "a.pdf"]
     err = capsys.readouterr().err
     assert "cannot send the post: page-1.jpg is 6000x6000 px" in err
+    renderer.big = False
+    assert main(["once"], env, renderer, source, CLOCK, telegram) == 0
+    assert [c.files[-1].name for c in telegram.calls[2:]] == ["page-2.jpg", "b.pdf"]
 
 
 def test_send_telegram_failure(capsys: pytest.CaptureFixture[str]) -> None:
@@ -333,8 +341,8 @@ def test_dry_run_nothing_on_remote(workdir: Path, capsys: pytest.CaptureFixture[
     source = FakeSource()
     source.add("old.pdf", NOW - timedelta(days=15))
     renderer = FakeRenderer()
-    assert main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK) == 1
-    assert "no file matching '*.pdf' modified in the last 14 day(s)" in capsys.readouterr().err
+    assert main(["once", "--dry-run"], remote_env(workdir), renderer, source, CLOCK) == 0
+    assert "Dry run: 0 file(s) on the remote\nDry run: nothing new\n" in capsys.readouterr().out
     assert renderer.calls == []
 
 
@@ -545,7 +553,7 @@ def test_stamp_text_gets_caption_and_page(workdir: Path) -> None:
         STAMP_ON + 'pages = "all"\ntext = "{{ caption }} {{ page }}/{{ pages }} {{ file_name }}"\n'
     )
     seen: list[str] = []
-    real = cli.stamp_pages
+    real = pipeline.stamp_pages
 
     def spy(pages, text_for, which, style, quality):
         seen.extend(text_for(n) for n in range(1, len(pages) + 1))
@@ -553,7 +561,7 @@ def test_stamp_text_gets_caption_and_page(workdir: Path) -> None:
 
     renderer = FakeRenderer(2, image=real_jpeg())
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(cli, "stamp_pages", spy)
+        mp.setattr(pipeline, "stamp_pages", spy)
         assert main(["once", "--dry-run", "--pdf", "in.pdf"], {}, renderer, None, CLOCK) == 0
     assert seen == ["KW 51/2026 1/2 in", "KW 51/2026 2/2 in"]
 

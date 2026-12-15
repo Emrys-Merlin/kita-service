@@ -27,6 +27,7 @@ from kita_service.templates import (
 )
 
 DEFAULT_CONFIG_PATH = "config.toml"
+DEFAULT_DB_PATH = "kita-service.db"
 DEFAULT_TIMEZONE = "Europe/Berlin"
 DEFAULT_LOG_LEVEL = "INFO"
 DPI_RANGE = (72, 300)
@@ -370,6 +371,11 @@ def telegram_settings(environ: Mapping[str, str]) -> TelegramSettings:
     return TelegramSettings(token=token, chat_id=chat_id)
 
 
+def db_path(environ: Mapping[str, str]) -> Path:
+    """The state database: `KITA_DB`, else `kita-service.db` in the working directory."""
+    return Path(environ.get("KITA_DB", "").strip() or DEFAULT_DB_PATH)
+
+
 def work_dir(environ: Mapping[str, str]) -> Path:
     """Where fetched files go: `KITA_WORK_DIR`, else `kita-service/work` in the temp dir."""
     raw = environ.get("KITA_WORK_DIR", "").strip()
@@ -387,6 +393,7 @@ __all__ = [
     "TelegramConfig",
     "TelegramSettings",
     "config_path",
+    "db_path",
     "load_config",
     "log_level",
     "parse_config",

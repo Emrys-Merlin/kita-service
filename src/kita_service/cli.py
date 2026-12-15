@@ -3,9 +3,9 @@
 import argparse
 import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,27 +15,27 @@ from kita_service.config import (
     Config,
     ConfigError,
     config_path,
+    db_path,
     load_config,
     log_level,
     rclone_location,
     telegram_settings,
     work_dir,
 )
-from kita_service.message import MESSAGE_FILE, render_message
-from kita_service.post import PostError, Step, check_post, describe_plan, plan_post, send_post
-from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError, clear_pages
+from kita_service.message import render_message
+from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_file
+from kita_service.post import PostError
+from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError
 from kita_service.source import (
     RcloneSource,
-    RemoteFile,
     Source,
     SourceError,
     SourceMissing,
-    local_name,
     remote_root,
-    select_candidates,
     sha256_file,
 )
-from kita_service.stamp import Pages, StampError, color_hex, stamp_pages
+from kita_service.stamp import Pages, StampError, color_hex
+from kita_service.store import Store, StoreError
 from kita_service.telegram import BotApiClient, TelegramClient, TelegramError
 from kita_service.templates import (
     EXAMPLE_FILE_NAME,
@@ -44,12 +44,10 @@ from kita_service.templates import (
     EXAMPLE_PAGES,
     TemplateRenderError,
     example_values,
-    template_values,
 )
 
 DEFAULT_OUT = "out"
 PAGES_DIR = "pages"
-PLAN_FILE = "plan.txt"
 
 
 def main(
@@ -89,6 +87,8 @@ def main(
         SourceMissing,
         TemplateRenderError,
         StampError,
+        StoreError,
+        sqlite3.Error,
         PostError,
         TelegramError,
         OSError,
@@ -104,12 +104,17 @@ def _parser() -> argparse.ArgumentParser:
         description="Weekly group post helper: turns the new PDFs in a pCloud folder into "
         "Telegram posts (page images and the PDF), ready to forward by hand.",
         epilog="Configured by env vars: KITA_CONFIG, KITA_LOG_LEVEL, KITA_RCLONE_REMOTE, "
-        "KITA_RCLONE_PATH, KITA_WORK_DIR, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.",
+        "KITA_RCLONE_PATH, KITA_WORK_DIR, KITA_DB, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.",
     )
     parser.add_argument("--version", action="version", version=kita_service.__version__)
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    once = sub.add_parser("once", help="run one cycle: fetch, render and send")
+    once = sub.add_parser("once", help="run the folder check once: post every new file (or --pdf)")
     once.add_argument("--dry-run", action="store_true", help="send and record nothing")
+    once.add_argument(
+        "--force",
+        action="store_true",
+        help="post again: every current candidate (or --pdf), even if seen or already sent",
+    )
     once.add_argument(
         "--pdf", type=Path, help="local PDF to render instead of fetching from the remote"
     )
@@ -131,15 +136,6 @@ def _setup_logging(environ: Mapping[str, str]) -> None:
     )
 
 
-@dataclass(frozen=True)
-class _Post:
-    """One rendered PDF and the messages it becomes."""
-
-    pdf: Path
-    out: Path
-    steps: list[Step]
-
-
 def _once(
     args: argparse.Namespace,
     config: Config,
@@ -150,109 +146,38 @@ def _once(
     telegram: TelegramClient | None,
 ) -> int:
     dry_run: bool = args.dry_run
+    force: bool = args.force
     # Fail on missing Telegram settings before fetching or rendering anything.
     settings = None if dry_run else telegram_settings(environ)
     out: Path = args.out or (Path(DEFAULT_OUT) if dry_run else work_dir(environ) / PAGES_DIR)
-    prefix = "Dry run: " if dry_run else ""
-    posts: list[_Post] = []
-    if args.pdf is not None:
-        pdf: Path = args.pdf
-        if not pdf.is_file():
-            print(f"kita-service: PDF not found: {pdf}", file=sys.stderr)
-            return 2
-        posts.append(_prepare(pdf, out, config, renderer, clock, prefix))
-    else:
-        if source is None:
-            location = rclone_location(environ)
-            source = RcloneSource(location.remote, location.path)
-        candidates = select_candidates(
-            source.list(), clock.now(), config.source.pattern, config.source.max_age_days
-        )
-        print(f"{prefix}{len(candidates)} file(s) on the remote")
-        work = work_dir(environ)
-        used: set[str] = set()
-        for remote_file in candidates:
-            local = source.copy(remote_file, work)
-            print(f"Fetched {_describe(remote_file, config)}")
-            print(f"  sha256 {sha256_file(local)}")
-            folder = out / _unique(Path(local_name(remote_file)).stem, used)
-            posts.append(_prepare(local, folder, config, renderer, clock, prefix))
-    if dry_run:
-        for post in posts:
-            _write_plan(post)
-        return 0
-    assert settings is not None
-    # Check every post before sending any, so a too-large page sends nothing at all.
-    for post in posts:
-        check_post(post.steps)
-    client = telegram or BotApiClient(settings.token)
+    pdf: Path | None = args.pdf
+    if pdf is not None and not pdf.is_file():
+        print(f"kita-service: PDF not found: {pdf}", file=sys.stderr)
+        return 2
+    if pdf is None and source is None:
+        location = rclone_location(environ)
+        source = RcloneSource(location.remote, location.path)
+    db = db_path(environ)
+    # The dry run reads the state from an in-memory copy, so the file stays as it is.
+    store = Store.snapshot(db) if dry_run else Store(db)
+    client: TelegramClient | None = None
+    if settings is not None:
+        client = telegram or BotApiClient(settings.token)
     try:
-        for post in posts:
-            ids = send_post(client, settings.chat_id, post.steps)
-            print(f"Sent {post.pdf.name}: {len(ids)} message(s)")
+        chat_id = settings.chat_id if settings else ""
+        pipeline = Pipeline(config, store, renderer, clock, client, chat_id)
+        if pdf is not None:
+            post_file(pipeline, FoundFile(pdf, sha256_file(pdf)), out, force=force)
+            return 0
+        assert source is not None
+        result = check(pipeline, source, work_dir(environ), out, force=force)
+        if not result.posted:
+            print(f"{pipeline.prefix}nothing new")
     finally:
+        store.close()
         if isinstance(client, BotApiClient):
             client.close()
     return 0
-
-
-def _prepare(
-    pdf: Path, out: Path, config: Config, renderer: PageRenderer, clock: Clock, prefix: str
-) -> _Post:
-    """Render `pdf` into `out`, render its message and plan its post."""
-    out.mkdir(parents=True, exist_ok=True)
-    clear_pages(out)
-    (out / MESSAGE_FILE).unlink(missing_ok=True)
-    (out / PLAN_FILE).unlink(missing_ok=True)
-    pages = renderer.render(pdf, out, config.render.dpi, config.render.jpeg_quality)
-    print(f"{prefix}{len(pages)} page(s) from {pdf} written to {out}/")
-    for page in pages:
-        print(f"  {page}")
-    now = clock.now()
-    message = render_message(config, now, file_name=pdf.stem, pages=len(pages))
-    (out / MESSAGE_FILE).write_text(message + "\n", encoding="utf-8")
-    _print_text(f"Message ({out / MESSAGE_FILE})", message)
-    if config.stamp.enabled:
-        values = template_values(now, config.timezone, file_name=pdf.stem, pages=len(pages))
-        stamped = stamp_pages(
-            pages,
-            lambda page: config.stamp.text.render(values | {"page": page, "caption": message}),
-            config.stamp.pages,
-            config.stamp.style,
-            config.render.jpeg_quality,
-        )
-        print(f"{prefix}stamped {len(stamped)} page(s)")
-    steps = plan_post(pages, pdf, message, config.telegram.send_pdf)
-    return _Post(pdf, out, steps)
-
-
-def _write_plan(post: _Post) -> None:
-    plan = describe_plan(post.steps)
-    path = post.out / PLAN_FILE
-    path.write_text(plan, encoding="utf-8")
-    _print_text(f"Dry run: plan ({path})", plan)
-
-
-def _print_text(label: str, text: str) -> None:
-    """`label:` and then `text` indented by two spaces, line by line."""
-    print(f"{label}:")
-    for line in text.splitlines() or ["(empty)"]:
-        print(f"  {line}" if line else "")
-
-
-def _describe(remote_file: RemoteFile, config: Config) -> str:
-    modified = remote_file.mod_time.astimezone(config.timezone).strftime("%Y-%m-%d %H:%M %Z")
-    return f"{remote_file.path} ({remote_file.size} bytes, modified {modified})"
-
-
-def _unique(name: str, used: set[str]) -> str:
-    """`name`, or `name-2`, `name-3`, … if an earlier file of this run already took it."""
-    candidate, n = name, 1
-    while candidate.casefold() in used:
-        n += 1
-        candidate = f"{name}-{n}"
-    used.add(candidate.casefold())
-    return candidate
 
 
 def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock: Clock) -> int:
@@ -261,10 +186,12 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
     print(f"Render: {config.render.dpi} dpi, JPEG quality {config.render.jpeg_quality}")
     print(f"Source: {_source_line(config, environ, clock)}")
     message = _message_preview(config, clock)
-    _print_text("Message (example values)", message)
+    echo_text(print, "Message (example values)", message)
     print(f"Stamp: {_stamp_line(config)}")
     if config.stamp.enabled:
-        _print_text("Stamp text (example values, page 1)", _stamp_preview(config, clock, message))
+        echo_text(
+            print, "Stamp text (example values, page 1)", _stamp_preview(config, clock, message)
+        )
     print(f"Telegram: {_telegram_line(config, environ)}")
     print(f"Log level: {log_level(environ)}")
     print(f"Config OK: {path}")

@@ -92,6 +92,7 @@ nav:
       - CLI: reference/cli.md
       - Configuration: reference/configuration.md
       - Templates: reference/templates.md
+      - State database: reference/state-database.md
       - Deployment units: reference/deployment-units.md
   - Explanation:
       - explanation/index.md
