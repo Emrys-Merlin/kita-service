@@ -158,6 +158,7 @@ def test_step_failure_sends_one_error(
 
 def test_every_step_is_covered() -> None:
     assert [str(step) for step in FailedStep] == [
+        "upload",
         "fetch",
         "render",
         "stamp",

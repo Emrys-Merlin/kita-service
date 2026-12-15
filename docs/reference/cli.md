@@ -180,7 +180,8 @@ When a step fails, the command logs the error with its traceback (to stdout), se
 kita-service: STEP failed: ERROR
 ```
 
-to stderr and exits with 1. `STEP` is `fetch`, `render`, `stamp`, `message` or `send`
+to stderr and exits with 1. `STEP` is `fetch`, `render`, `stamp`, `message` or `send` (`upload`
+for [`ingest`](#ingest))
 ([what they mean](../how-to/operate/troubleshoot.md)). The same error of the same step is sent
 at most once per ISO week; a later run that fails the same way prints
 
@@ -217,6 +218,61 @@ The message that carries the caption ends with `, with caption`; the caption fol
 indented, or `caption: none` if the message is empty. A one-page PDF is `photo: page 1`; the
 `document` line is left out if [`telegram.send_pdf`](configuration.md#config-file) is off.
 
+### `ingest`
+
+```sh
+kita-service ingest --pdf PATH [--note TEXT] [--force] [--dry-run] [--out DIR]
+```
+
+Ingest a local PDF: upload it to the base folder on the remote and send its post right away. It
+is what `/ingest` in the chat does with a PDF sent to the bot
+([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)); why it exists is in
+[Decisions](../explanation/decisions.md#ingesting-a-pdf-from-the-phone).
+
+| Option | Effect |
+|---|---|
+| `--pdf PATH` | The PDF to ingest. Required. Its file name is the `original_name` of [`ingest.name`](configuration.md#ingest). |
+| `--note TEXT` | A short text for the message: the template variable [`note`](templates.md#variables). With the default [`message.template`](configuration.md#message) the message reads `KW 51/2026 Sommerfest` for `--note Sommerfest`. Empty if not given. |
+| `--force` | Upload and post again, even if this PDF was already sent. The upload gets the next free name (`…_2.pdf`), and the post is a new one. |
+| `--dry-run` | Resolve the target name against the current folder listing and write the pages, the message and the plan to `--out`, as [`once --dry-run`](#the-plan-dry-run) does; upload, send and record nothing. `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are not needed. |
+| `--out DIR` | Folder for the rendered pages and the message. Default `out/` with `--dry-run`, otherwise `KITA_WORK_DIR/pages/`. |
+
+`KITA_RCLONE_REMOTE` is [required](configuration.md#environment-variables), also with
+`--dry-run`; without `--dry-run`, so are `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Missing, or
+with a `--pdf` file that does not exist, the command exits with 2 before it uploads anything.
+The steps:
+
+1. **Already sent?** The PDF's SHA-256 is looked up in the [state database](state-database.md).
+    If a completed post of it exists (from an earlier ingest, the folder check or `once --pdf`),
+    nothing is uploaded or sent; the command prints `PATH: skipped, already sent on DATE` and
+    exits with 0. `--force` skips this step.
+2. **Upload.** The target name is rendered from [`ingest.name`](configuration.md#ingest), for
+    now in the config's timezone, with a counter on a name clash
+    (`2026-KW51_Wochenplan_2.pdf`); the file is uploaded with `rclone copyto --immutable`
+    directly into the base folder and the upload is recorded. It prints
+
+    ```text
+    Uploaded PATH as NAME
+    ```
+
+    If an earlier attempt uploaded the PDF but its post did not complete, the PDF is not
+    uploaded again; the command prints `PATH: using the upload of DATE, NAME` instead.
+
+3. **Post.** The PDF is rendered, stamped and sent exactly as [`once --pdf`](#rendering) does,
+    with the note in the message, as a post with `source` = `ingest`. It prints
+    `Sent NAME: N message(s)`. A post that stopped halfway is resumed.
+
+With `--dry-run` the lines start with `Dry run: `; step 2 prints `Dry run: would upload PATH as
+NAME`, with the counter resolved against the folder as it is now.
+
+The next folder check ([`once`](#the-folder-check), the [schedule](configuration.md#schedule))
+lists the uploaded file, finds its SHA-256 already posted, records it as seen and sends nothing:
+`NAME: skipped, already sent on DATE`. Other new files in the folder are still posted by it.
+
+A failure is handled as for `once` ([Failures](#failures)), with the step `upload` for
+everything up to and including the upload; the command exits with 1. A run that succeeds,
+also one that finds the PDF already sent, clears open error messages like a successful `once`.
+
 ### `check-config`
 
 ```sh
@@ -237,6 +293,7 @@ Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page h
 Stamp text (example values, page 1):
   KW 50/2026 Sommerfest
 Telegram: page images, then the PDF; bot and chat set
+Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
@@ -260,6 +317,14 @@ When it is on, the line lists the stamp's settings (colours as `#rrggbbaa`), and
 `Stamp text` lines show [`stamp.text`](configuration.md#stamp) for page 1, with the message
 above as `caption` and the same example values.
 
+The `Ingest` line shows [`ingest.name`](configuration.md#ingest) for an example PDF
+`Wochenplan.pdf` ingested now, without a counter. If that name does not match
+[`source.pattern`](configuration.md#file-selection), a warning follows (exit code still 0):
+
+```text
+Warning: the example ingest.name '2026-KW50_Wochenplan.pdf' does not match source.pattern 'Plan*.pdf': the folder check does not see ingested files
+```
+
 The `Schedule` line shows the [`[schedule]` settings](configuration.md#schedule), durations in
 hours, minutes and seconds; `Next scheduled check` is the next slot after now, in the config's
 timezone (a check that is due right now, within its catch-up window, is not shown). If
@@ -271,18 +336,13 @@ Warning: source.max_age_days (8) is shorter than one week plus schedule.catch_up
 
 The exit code stays 0. `Health endpoint` is `off` when `KITA_HEALTH_PORT` is `0`.
 
-### Coming later
-
-`ingest` (upload a local PDF to pCloud and post it) arrives with
-[#11](https://github.com/Emrys-Merlin/kita-service/issues/11).
-
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success; for `run`: stopped by SIGTERM or SIGINT; for `health`: the service is up. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. For `health`: the service is down, does not answer, or its endpoint is off. |
-| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), an invalid `KITA_HEALTH_PORT`, or a `--pdf` file that does not exist. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed (also for an upload), the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. For `health`: the service is down, does not answer, or its endpoint is off. |
+| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (for `once` without `--pdf`, and for `ingest`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), an invalid `KITA_HEALTH_PORT`, a `--pdf` file that does not exist, or `ingest` without `--pdf`. |
 
 ## Bot commands
 

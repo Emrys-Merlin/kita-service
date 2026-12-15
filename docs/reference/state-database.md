@@ -31,7 +31,7 @@ refer to `posts.id`.
 
 ## Schema version
 
-The schema version is `PRAGMA user_version`; the current one is **4**. Every command that opens
+The schema version is `PRAGMA user_version`; the current one is **5**. Every command that opens
 the database applies the migrations from the stored version up to its own, each in one
 transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
 appended, never changed.
@@ -46,6 +46,7 @@ older image after a rollback past a schema change.
 | 2 | `error_notifications` |
 | 3 | `weekly_checks.missed_reported_at` |
 | 4 | `service_state` |
+| 5 | `uploads` |
 
 ## Tables
 
@@ -71,7 +72,7 @@ SHA-256, not to a week, so several posts in one ISO week are normal. Key: `id`.
 | Value | Post |
 |---|---|
 | `check` | Made by the folder check, or by `once --pdf`. |
-| `ingest` | A PDF the operator sent in with `/ingest` (arrives with [#11](https://github.com/Emrys-Merlin/kita-service/issues/11)). |
+| `ingest` | A PDF the operator sent in: [`kita-service ingest`](cli.md#ingest) or `/ingest` in the chat. `file_name` is the name it was sent in with, not the name it was [uploaded](#uploads) under. |
 
 A PDF with a completed post is not posted again, whatever its source and file name, unless
 `--force` is given; each forced send is a new row. A post without `completed_at` is resumed by
@@ -167,7 +168,7 @@ has no `resolved_at`. Key: `id`.
 | `reply_to` | `INTEGER` | yes | The message it answers (a bot command); empty for the run's own errors. |
 | `resolved_at` | `TEXT` | yes | Moment a later run succeeded; from then on the same error is sent again. Empty while the error is open. |
 
-`step` values: `fetch`, `render`, `stamp`, `message`, `send`, `schedule`; what each means is in
+`step` values: `upload`, `fetch`, `render`, `stamp`, `message`, `send`, `schedule`; what each means is in
 [Troubleshoot](../how-to/operate/troubleshoot.md). More may be added later. An error message
 that failed to send is not recorded. An error message that answers a command (`reply_to`) is
 always sent, also when the same error is open.
@@ -181,3 +182,20 @@ Facts about the service itself, in at most one row (`id` is always `1`). Written
 |---|---|---|---|
 | `id` | `INTEGER` | no | Always `1`. |
 | `first_run_at` | `TEXT` | no | Moment `run` first started with this database. Set once, never changed. A weekly check whose catch-up window ended before it is not reported as missed: a new installation starts without an error message about the week before it. |
+
+### `uploads`
+
+Every PDF [ingested](configuration.md#ingest) and uploaded to the base folder, recorded right
+after rclone finished. Key: `id`.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | no | Row ID. |
+| `sha256` | `TEXT` | no | SHA-256 of the PDF. |
+| `path` | `TEXT` | no | Where it was uploaded, relative to the base folder (`2026-KW51_Wochenplan.pdf`). |
+| `uploaded_at` | `TEXT` | no | Moment the upload finished. |
+
+Ingesting a PDF whose post has not completed yet (the post failed after the upload) uses the
+latest row for its SHA-256 instead of uploading it again. With `--force` the PDF is uploaded
+again and gets a new row. The folder check does not use this table: it recognises an uploaded
+file by its SHA-256 in [`posts`](#posts).

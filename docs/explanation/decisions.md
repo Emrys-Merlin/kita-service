@@ -51,13 +51,24 @@ The weekly PDF rarely reaches pCloud by itself: usually it arrives on the operat
 as an e-mail attachment or a chat message. Then the operator sends it to the bot as a document with
 the caption `/ingest`. kita-service uploads it to pCloud — into the base folder, where the weekly
 check looks, under a name that starts with the calendar week — and sends the usual post back at
-once: album, message and PDF, ready to forward.
+once: album, message and PDF, ready to forward. The same works from a shell with
+[`kita-service ingest --pdf FILE`](../reference/cli.md#ingest), which is how the upload and the
+post are built and tested without any chat.
 
-- **pCloud stays the one archive.** The ingested file lands in the same folder as every other
-  week's file, so nothing exists only in a chat history, and the weekly check sees the file too.
+- **pCloud stays the one archive.** The ingested file lands directly in the base folder, next to
+  every other week's file, so nothing exists only in a chat history, and the weekly check sees
+  the file too. No subfolder per week: the folder check looks at the base folder only.
+- **A name that sorts and never collides.** The name is a template, by default the ISO week at the
+  time of the ingest plus the original name (`2026-KW51_Wochenplan.pdf`), so the folder reads in
+  order. A name that is taken gets a counter (`_2`, `_3`, …): an ingest never overwrites a file
+  and never fails because of a name.
 - **Nothing is sent twice.** The post for an ingested file is recorded in the state database like
   a weekly one, under the file's SHA-256. When the weekly check later sees the same file in
-  the folder, it finds the post and sends nothing.
+  the folder, it finds the post and sends nothing. The upload is recorded as well, so sending
+  the PDF again after a failed post resumes the post without a second copy in pCloud.
+- **Posts are per file, not per week.** An ingest does not stand in for the week's check: the
+  check still runs on its schedule and posts every other new file in the folder — one that
+  someone put there by hand, for example. It only skips the ingested one.
 - **Only the operator.** A Telegram bot can be found and messaged by anyone. kita-service acts
   only on messages from the configured chat and ignores everyone else without answering.
 - **Long polling, not a webhook.** kita-service asks Telegram for new messages (`getUpdates`)

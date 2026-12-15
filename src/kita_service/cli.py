@@ -1,4 +1,4 @@
-"""The `kita-service` command: `run`, `once`, `health` and `check-config`."""
+"""The `kita-service` command: `run`, `once`, `ingest`, `health` and `check-config`."""
 
 import argparse
 import asyncio
@@ -30,6 +30,7 @@ from kita_service.config import (
 )
 from kita_service.errors import StepFailed
 from kita_service.health import PATH as HEALTH_PATH
+from kita_service.ingest import run_ingest, target_name
 from kita_service.message import render_message
 from kita_service.notify import Notifier, report_failure, run_succeeded
 from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_file
@@ -42,6 +43,7 @@ from kita_service.source import (
     Source,
     SourceError,
     SourceMissing,
+    matches_pattern,
     remote_root,
     sha256_file,
 )
@@ -49,8 +51,10 @@ from kita_service.stamp import Pages, StampError, color_hex
 from kita_service.store import Store, StoreError
 from kita_service.telegram import BotApiClient, TelegramClient, TelegramError, redact
 from kita_service.templates import (
+    EXAMPLE_EXT,
     EXAMPLE_FILE_NAME,
     EXAMPLE_NOTE,
+    EXAMPLE_ORIGINAL_NAME,
     EXAMPLE_PAGE,
     EXAMPLE_PAGES,
     TemplateRenderError,
@@ -97,6 +101,10 @@ def main(
                 config = load_config(path)
                 renderer = renderer or PdftoppmRenderer()
                 return _once(args, config, environ, renderer, source, clock, telegram)
+            case "ingest":
+                config = load_config(path)
+                renderer = renderer or PdftoppmRenderer()
+                return _ingest(args, config, environ, renderer, source, clock, telegram)
             case "check-config":
                 config = load_config(path)
                 return _check_config(path, config, environ, clock)
@@ -147,6 +155,29 @@ def _parser() -> argparse.ArgumentParser:
         "--pdf", type=Path, help="local PDF to render instead of fetching from the remote"
     )
     once.add_argument(
+        "--out",
+        type=Path,
+        help="output folder (default: out with --dry-run, else KITA_WORK_DIR/pages)",
+    )
+    ingest = sub.add_parser(
+        "ingest",
+        help="upload a local PDF to the base folder on the remote and post it right away",
+    )
+    ingest.add_argument("--pdf", type=Path, required=True, help="the PDF to upload and post")
+    ingest.add_argument(
+        "--note", default="", help="short text for the message (the template variable note)"
+    )
+    ingest.add_argument(
+        "--force",
+        action="store_true",
+        help="upload and post again, even if this PDF was already sent",
+    )
+    ingest.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show the target name and write the post to --out; upload, send and record nothing",
+    )
+    ingest.add_argument(
         "--out",
         type=Path,
         help="output folder (default: out with --dry-run, else KITA_WORK_DIR/pages)",
@@ -216,6 +247,49 @@ def _once(
             print(f"kita-service: {failure.step} failed: {reason}", file=sys.stderr)
             return 1
         run_succeeded(notifier)
+    finally:
+        store.close()
+        if isinstance(client, BotApiClient):
+            client.close()
+    return 0
+
+
+def _ingest(
+    args: argparse.Namespace,
+    config: Config,
+    environ: Mapping[str, str],
+    renderer: PageRenderer,
+    source: Source | None,
+    clock: Clock,
+    telegram: TelegramClient | None,
+) -> int:
+    dry_run: bool = args.dry_run
+    # Fail on missing settings before uploading or rendering anything.
+    settings = None if dry_run else telegram_settings(environ)
+    if source is None:
+        location = rclone_location(environ)
+        source = RcloneSource(location.remote, location.path)
+    out: Path = args.out or (Path(DEFAULT_OUT) if dry_run else work_dir(environ) / PAGES_DIR)
+    pdf: Path = args.pdf
+    if not pdf.is_file():
+        print(f"kita-service: PDF not found: {pdf}", file=sys.stderr)
+        return 2
+    db = db_path(environ)
+    store = Store.snapshot(db) if dry_run else Store(db)
+    client: TelegramClient | None = None
+    if settings is not None:
+        client = telegram or BotApiClient(settings.token)
+    try:
+        chat_id = settings.chat_id if settings else ""
+        pipeline = Pipeline(config, store, renderer, clock, client, chat_id)
+        secrets = (settings.token,) if settings else ()
+        notifier = Notifier(config, store, clock, client, chat_id, secrets)
+        try:
+            run_ingest(pipeline, notifier, source, pdf, out, note=args.note, force=args.force)
+        except StepFailed as failure:
+            reason = redact(str(failure), secrets)
+            print(f"kita-service: {failure.step} failed: {reason}", file=sys.stderr)
+            return 1
     finally:
         store.close()
         if isinstance(client, BotApiClient):
@@ -313,11 +387,17 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
             print, "Stamp text (example values, page 1)", _stamp_preview(config, clock, message)
         )
     print(f"Telegram: {_telegram_line(config, environ)}")
+    ingest_name = _ingest_preview(config, clock)
+    print(
+        f"Ingest: {EXAMPLE_ORIGINAL_NAME}{EXAMPLE_EXT} is stored as {ingest_name!r} "
+        f"in the base folder (a counter is added on a name clash)"
+    )
     print(f"Schedule: {_schedule_line(config)}")
     nxt = next_slot(config.schedule, config.timezone, clock.now())
     print(f"Next scheduled check: {nxt:%Y-%m-%d %H:%M %Z}")
-    if (warning := _max_age_warning(config)) is not None:
-        print(f"Warning: {warning}")
+    for warning in (_max_age_warning(config), _ingest_pattern_warning(config, ingest_name)):
+        if warning is not None:
+            print(f"Warning: {warning}")
     port = health_port(environ)
     print(f"Health endpoint: {f'port {port}, path {HEALTH_PATH}' if port else 'off'}")
     print(f"Log level: {log_level(environ)}")
@@ -333,6 +413,30 @@ def _message_preview(config: Config, clock: Clock) -> str:
         )
     except TemplateRenderError as e:
         raise ConfigError(str(e)) from e
+
+
+def _ingest_preview(config: Config, clock: Clock) -> str:
+    """The name an example PDF would be uploaded under now, without a counter."""
+    try:
+        return target_name(
+            config.ingest.name,
+            f"{EXAMPLE_ORIGINAL_NAME}{EXAMPLE_EXT}",
+            clock.now(),
+            config.timezone,
+            lambda _: False,
+        )
+    except TemplateRenderError as e:
+        raise ConfigError(str(e)) from e
+
+
+def _ingest_pattern_warning(config: Config, name: str) -> str | None:
+    """A warning if an ingested file would not be a candidate of the folder check."""
+    if matches_pattern(name, config.source.pattern):
+        return None
+    return (
+        f"the example ingest.name {name!r} does not match source.pattern "
+        f"{config.source.pattern!r}: the folder check does not see ingested files"
+    )
 
 
 def _stamp_line(config: Config) -> str:

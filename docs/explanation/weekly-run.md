@@ -143,9 +143,20 @@ flowchart TD
   up --> steps[Steps 2–6 above: render, stamp,<br>message, send, record]
 ```
 
-The file is stored in the base folder under a name that starts with the calendar week
-(`2026-KW50_<original name>.pdf`, with a counter on a name clash; nothing is overwritten). The post
-is recorded under the file's SHA-256, exactly like a weekly one. So when the weekly check later
-finds the stored file in the folder, it sees that its hash was already posted and skips it; and
-because something was ingested that week, it sends no "no new PDF" notice either. A failure is
-reported in the chat as an answer to the `/ingest` message.
+The file is stored directly in the base folder under a name that starts with the calendar week
+of the ingest (`2026-KW50_<original name>.pdf`, from
+[`ingest.name`](../reference/configuration.md#ingest), with a counter on a name clash; nothing is
+overwritten). The upload and the post are recorded under the file's SHA-256, exactly like a
+weekly post. So when the weekly check later finds the stored file in the folder, it sees that its
+hash was already posted and skips it; and because something was ingested that week, it sends no
+"no new PDF" notice either.
+
+Posts belong to files, not to weeks: an ingest does not complete the week's check. The check
+still runs at its slot and posts every other new file it finds, so a PDF that someone put into
+the folder by hand in the same week gets its own post.
+
+A failure is reported in the chat as an answer to the `/ingest` message; a failure before the
+post — reading the file, choosing its name, the upload — under the step `upload`. Sending the
+PDF again retries: a post that stopped halfway resumes, and a file that is already uploaded is
+not uploaded a second time. [`kita-service ingest`](../reference/cli.md#ingest) runs the same
+steps for a local file.

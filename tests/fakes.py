@@ -3,7 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from kita_service.source import RemoteFile, RemoteFiles
+from kita_service.source import RemoteFile, RemoteFiles, SourceError, uploaded_file
 
 
 def tiny_jpeg(width: int = 1240, height: int = 1754, padding: int = 0) -> bytes:
@@ -46,11 +46,17 @@ class FakeRenderer:
 
 
 class FakeSource:
-    """An in-memory remote folder: a listing plus file bytes. Records what was copied."""
+    """An in-memory remote folder: a listing plus file bytes. Records what was copied and
+    uploaded; an upload is listed afterwards, modified at `upload_time` (default: the local
+    file's modification time, as rclone keeps it)."""
 
-    def __init__(self, files: dict[RemoteFile, bytes] | None = None) -> None:
+    def __init__(
+        self, files: dict[RemoteFile, bytes] | None = None, upload_time: datetime | None = None
+    ) -> None:
         self.files = dict(files or {})
         self.copied: list[RemoteFile] = []
+        self.uploaded: list[RemoteFile] = []
+        self.upload_time = upload_time
 
     def add(self, name: str, mod_time: datetime, data: bytes = b"%PDF-1.4 fake") -> RemoteFile:
         remote_file = RemoteFile(name=name, path=name, size=len(data), mod_time=mod_time)
@@ -69,3 +75,22 @@ class FakeSource:
         local = dest_dir / remote_file.name
         local.write_bytes(self.files[remote_file])
         return local
+
+    def upload(self, local: Path, remote_path: str) -> RemoteFile:
+        if self.exists(remote_path):
+            raise SourceError(f"upload: {remote_path} exists already (the fake never overwrites)")
+        remote_file = uploaded_file(local, remote_path)
+        if self.upload_time is not None:
+            remote_file = RemoteFile(
+                remote_file.name, remote_file.path, remote_file.size, self.upload_time
+            )
+        self.files[remote_file] = local.read_bytes()
+        self.uploaded.append(remote_file)
+        return remote_file
+
+    def exists(self, remote_path: str) -> bool:
+        wanted = remote_path.strip("/").casefold()
+        return any(
+            f.path.casefold() == wanted or f.path.casefold().startswith(f"{wanted}/")
+            for f in self.files
+        )

@@ -36,6 +36,7 @@ names the key (for example `render.dpii`).
 | `stamp.background` | `"#ffffffcc"` | `#rrggbb` or `#rrggbbaa` | Colour of the box behind the text; `cc` is 80 % opaque. |
 | `stamp.font` | *(none)* | path of a TrueType/OpenType file | The font; without it, the font bundled with Pillow. |
 | `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
+| `ingest.name` | `"{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"` | a [template](templates.md) that gives a plain file name | The name an ingested PDF is uploaded under in the base folder, see [Ingest](#ingest). |
 | `errors.template` | `"⚠️ kita-service: {{ step }} failed — {{ error }}"` | a [template](templates.md), at most 4096 characters rendered | The message sent to the chat when a step fails, see [Errors](#errors). Empty: no error messages. |
 | `notices.nothing_new` | `"Diese Woche keine neue PDF gefunden."` | a [template](templates.md), at most 4096 characters rendered | The notice for a week without a new PDF, see [Notices](#notices). Empty: no notice. |
 | `schedule.weekday` | `"sunday"` | `"monday"` … `"sunday"` (any case) | The day of the weekly check, see [Schedule](#schedule). |
@@ -120,7 +121,7 @@ own: `step`, the step that failed, and `error`, what went wrong. The default giv
 ⚠️ kita-service: fetch failed — list: rclone failed with exit code 3: directory not found
 ```
 
-- **Steps.** `fetch`, `render`, `stamp`, `message` and `send`; what each covers and what to do
+- **Steps.** `upload`, `fetch`, `render`, `stamp`, `message` and `send`; what each covers and what to do
   about it is in [Troubleshoot](../how-to/operate/troubleshoot.md).
 - **The error text.** The error's message on one line (line breaks and runs of spaces become one
   space), without log timestamps, cut to 300 characters with `…`. The bot token never appears;
@@ -146,6 +147,34 @@ nothing at all was posted in that week, also not with `/ingest`. `once` never se
 prints `nothing new`. The template has the [time variables](templates.md#variables). An empty
 template turns the notice off. When it is sent is described in
 [The weekly run](../explanation/weekly-run.md).
+
+### Ingest
+
+A PDF the operator sends in — with [`kita-service ingest`](cli.md#ingest), or `/ingest` in the
+chat ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) — is uploaded **directly into
+the base folder** (`KITA_RCLONE_PATH` on `KITA_RCLONE_REMOTE`, no subfolder) and posted at once.
+
+- **Name.** `ingest.name` is a [Jinja2 template](templates.md) with the
+  [time variables](templates.md#variables), computed for the moment of the ingest in
+  [`timezone`](#config-file), and two of its own: `original_name`, the PDF's file name without
+  its extension, and `ext`, its extension in lower case (`.pdf`). The default gives
+  `2026-KW51_Wochenplan.pdf` for `Wochenplan.pdf` ingested in ISO week 51 of 2026. The rendered
+  name must be a plain file name: not empty, no `/`, not `.` or `..`; otherwise it is a
+  configuration error when the config loads (checked with the
+  [example values](templates.md#variables)), or an `upload` error at run time.
+- **Name clash.** If a file or folder of that name already exists in the base folder (ignoring
+  upper/lower case), a counter is added before the extension: `2026-KW51_Wochenplan_2.pdf`, then
+  `_3`, and so on, until the name is free. An existing file is never overwritten, and a clash
+  never fails the ingest. The upload itself uses `rclone copyto --immutable`, so even a file that
+  appears between the check and the upload is not replaced.
+- **The folder check.** Keep the name matching [`source.pattern`](#file-selection):
+  the next folder check then lists the uploaded file, finds its SHA-256 already posted and records
+  it as seen without posting it again. [`check-config`](cli.md#check-config) shows the name for
+  an example file and warns if it does not match.
+- **Retries.** Every upload is recorded in the [state database](state-database.md#uploads). If
+  the post of an ingested PDF fails after the upload, ingesting the same PDF again resumes the
+  post without uploading it a second time. With `--force` it is uploaded again, under the next
+  free name.
 
 ### Schedule
 

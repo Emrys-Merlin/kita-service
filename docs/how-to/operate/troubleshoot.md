@@ -18,7 +18,7 @@ Traceback (most recent call last):
   …
 ```
 
-`kita-service once` also prints the error to stderr and exits with 1. `kita-service run` keeps
+`kita-service once` and `kita-service ingest` also print the error to stderr and exit with 1. `kita-service run` keeps
 running and tries the weekly check again later ([schedule](../../reference/configuration.md#schedule)).
 
 You get the same error at most once per ISO week; the failure keeps being logged on every
@@ -45,6 +45,21 @@ To post it anyway, use `kita-service once --pdf FILE` or `--force`
 
 An error message reads `⚠️ kita-service: STEP failed — ERROR` (with the default
 [`errors.template`](../../reference/configuration.md#errors)). Find `STEP` below.
+
+### `upload`
+
+Ingesting a PDF failed before its post: reading the file, choosing its
+[name in the base folder](../../reference/configuration.md#ingest) or uploading it.
+
+- `rclone not found` or `rclone failed with exit code N: …`: as for [`fetch`](#fetch) below; to
+  try by hand, `rclone lsjson REMOTE:PATH` and `rclone copyto FILE REMOTE:PATH/NAME`. rclone
+  also needs write access to the folder.
+- `ingest.name: '…' is not a plain file name` or `ingest.name: rendering failed: …`: the name
+  template gives no usable name for this file. Fix [`ingest.name`](../../reference/configuration.md#ingest)
+  and check it with `kita-service check-config`.
+
+Nothing was posted. Sending the PDF again uploads it then; if the upload had gone through and the
+post failed later, the next attempt reuses that upload instead.
 
 ### `fetch`
 

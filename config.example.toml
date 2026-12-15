@@ -51,8 +51,16 @@ background = "#ffffffcc"
 # Send the original PDF as a document after the page images.
 send_pdf = true
 
+[ingest]
+# The file name a PDF sent in with /ingest (or `kita-service ingest`) is uploaded under, directly
+# in the base folder (KITA_RCLONE_PATH). A Jinja2 template with the time variables (at the time
+# of the ingest), `original_name` (the PDF's name without extension) and `ext` (".pdf"). If the
+# name is taken, _2, _3, … is added before the extension; nothing is ever overwritten. Keep it
+# matching source.pattern, so the folder check recognises the file as already sent.
+name = "{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"
+
 [errors]
-# The message sent to the chat when a step fails (fetch, render, stamp, message, send). A
+# The message sent to the chat when a step fails (upload, fetch, render, stamp, message, send). A
 # Jinja2 template with `step`, `error` (one line, shortened, secrets removed) and the time
 # variables. The same error of the same step is sent at most once per ISO week until a run
 # succeeds. An empty text sends no error messages at all (they are still logged).
