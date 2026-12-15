@@ -434,6 +434,45 @@ def test_bot_defaults() -> None:
         assert bot.text(key).where == f"bot.{key}"
 
 
+def test_bot_note_defaults() -> None:
+    bot = parse_config({}).bot
+    assert bot.ask_for_note
+    assert (bot.note_reminder_after, bot.note_timeout) == (timedelta(hours=6), timedelta(hours=12))
+    values = {"file_name": "Plan", "pages": 3, "remaining": "6 Stunden", "count": 2}
+    assert bot.note_question.render(values) == (
+        "Neue Datei: Plan (3 Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe "
+        "auf „Ohne Notiz“."
+    )
+    assert bot.no_note_button.render(values) == "Ohne Notiz"
+    assert bot.no_note_toast.render(values) == "Wird ohne Notiz gesendet."
+    assert bot.note_reminder.render(values) == (
+        "Noch keine Antwort – ohne Notiz wird die Datei in 6 Stunden gesendet."
+    )
+    assert bot.note_too_late.render(values) == "Diese Datei wurde schon gesendet."
+    assert bot.check_asked.render(values).startswith("2 neue Dateien gefunden.")
+
+
+def test_bot_note_values() -> None:
+    bot = parse_config(
+        {
+            "bot": {
+                "ask_for_note": False,
+                "note_reminder_after": "30m",
+                "note_timeout": "1h",
+                "note_reminder": "",
+                "note_question": "{{ file_name }}: {{ pages }}",
+            }
+        }
+    ).bot
+    assert not bot.ask_for_note
+    assert (bot.note_reminder_after, bot.note_timeout) == (
+        timedelta(minutes=30),
+        timedelta(hours=1),
+    )
+    assert bot.note_reminder.render({}) == ""
+    assert bot.note_question.render({"file_name": "a", "pages": 1}) == "a: 1"
+
+
 def test_bot_values() -> None:
     bot = parse_config(
         {"bot": {"enabled": False, "poll_timeout": "2m", "help": "", "too_large": "{{ date }}"}}
@@ -457,6 +496,32 @@ def test_bot_values() -> None:
         ({"check_nothing_new": "{{ step }}"}, r"bot\.check_nothing_new: unknown template variable"),
         ({"check_nothing_new": "{% if %}"}, r"bot\.check_nothing_new: template syntax error"),
         ({"hello": "x"}, r"bot: unknown key\(s\) bot\.hello"),
+        ({"ask_for_note": 1}, r"bot\.ask_for_note: must be true or false"),
+        ({"note_reminder_after": "0s"}, r"bot\.note_reminder_after: must be more than 0"),
+        (
+            {"note_timeout": "6h"},
+            r"bot\.note_timeout: must be longer than bot\.note_reminder_after",
+        ),
+        (
+            {"note_reminder_after": "2h", "note_timeout": "1h"},
+            r"bot\.note_timeout: must be longer than bot\.note_reminder_after \(2h\), got 1h",
+        ),
+        ({"note_timeout": "soon"}, r"bot\.note_timeout: must be a duration"),
+        (
+            {"note_question": "{{ note }}"},
+            r"bot\.note_question: unknown template variable\(s\) note",
+        ),
+        ({"note_question": "{{ remaining }}"}, r"bot\.note_question: unknown template variable"),
+        ({"note_question": "{% if %}"}, r"bot\.note_question: template syntax error"),
+        ({"note_question": ""}, r"bot\.note_question: must not be empty"),
+        ({"note_question": "x" * 1100}, r"bot\.note_question: the text is 1100 characters long"),
+        ({"note_reminder": "{{ count }}"}, r"bot\.note_reminder: unknown template variable"),
+        ({"note_reminder": "{{ remaining"}, r"bot\.note_reminder: template syntax error"),
+        ({"no_note_button": ""}, r"bot\.no_note_button: must not be empty"),
+        ({"no_note_button": "{{ file_name }}"}, r"bot\.no_note_button: unknown template variable"),
+        ({"no_note_toast": "x" * 201}, r"bot\.no_note_toast: the text is 201 characters long"),
+        ({"note_too_late": "{{ pages }}"}, r"bot\.note_too_late: unknown template variable"),
+        ({"check_asked": "{{ remaining }}"}, r"bot\.check_asked: unknown template variable"),
     ],
 )
 def test_bot_errors(bot: dict, match: str) -> None:

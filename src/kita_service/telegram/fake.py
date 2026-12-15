@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from kita_service.telegram.client import Button
 from kita_service.telegram.updates import Update
 
 IDLE_WAIT = 0.01
@@ -14,8 +15,13 @@ poller running against the fake does not spin."""
 
 @dataclass(frozen=True)
 class SentCall:
-    """One recorded call: the method name, its chat, files, caption or text, the ids, and the
-    message it answers (`reply_to`)."""
+    """One recorded call: the method name, its chat, files, caption or text, the ids, the
+    message it answers (`reply_to`) and its inline keyboard `buttons`.
+
+    `answerCallbackQuery` is recorded with the query id as `callback_query_id` and the notice as
+    `text`; `editMessageReplyMarkup` (`remove_buttons`) with the message id in `message_ids`.
+    Neither gets a new message id.
+    """
 
     method: str
     chat_id: str
@@ -24,6 +30,8 @@ class SentCall:
     text: str | None = None
     message_ids: tuple[int, ...] = ()
     reply_to: int | None = None
+    buttons: tuple[Button, ...] = ()
+    callback_query_id: str | None = None
 
 
 class FakeTelegramClient:
@@ -52,8 +60,16 @@ class FakeTelegramClient:
         self.commands: list[tuple[str, str]] | None = None
         self._lock = threading.Lock()
 
-    def send_photo(self, chat_id: str, photo: Path, caption: str | None = None) -> int:
-        (message_id,) = self._record("sendPhoto", chat_id, (photo,), caption=caption)
+    def send_photo(
+        self,
+        chat_id: str,
+        photo: Path,
+        caption: str | None = None,
+        buttons: Sequence[Button] = (),
+    ) -> int:
+        (message_id,) = self._record(
+            "sendPhoto", chat_id, (photo,), caption=caption, buttons=tuple(buttons)
+        )
         return message_id
 
     def send_media_group(
@@ -100,6 +116,25 @@ class FakeTelegramClient:
             raise self.error
         self.commands = list(commands)
 
+    def answer_callback_query(self, callback_query_id: str, text: str | None = None) -> None:
+        self._fail("answerCallbackQuery")
+        with self._lock:
+            self.calls.append(
+                SentCall("answerCallbackQuery", "", text=text, callback_query_id=callback_query_id)
+            )
+
+    def remove_buttons(self, chat_id: str, message_id: int) -> None:
+        self._fail("editMessageReplyMarkup")
+        with self._lock:
+            self.calls.append(
+                SentCall("editMessageReplyMarkup", chat_id, message_ids=(message_id,))
+            )
+
+    def _fail(self, method: str) -> None:
+        if self.fail_on == method and self.error is not None:
+            self.fail_on = None
+            raise self.error
+
     def _record(
         self,
         method: str,
@@ -108,24 +143,13 @@ class FakeTelegramClient:
         caption: str | None = None,
         text: str | None = None,
         reply_to: int | None = None,
+        buttons: tuple[Button, ...] = (),
     ) -> tuple[int, ...]:
-        if self.fail_on == method and self.error is not None:
-            self.fail_on = None
-            raise self.error
+        self._fail(method)
         with self._lock:
-            return self._append(method, chat_id, files, caption, text, reply_to)
-
-    def _append(
-        self,
-        method: str,
-        chat_id: str,
-        files: tuple[Path, ...],
-        caption: str | None,
-        text: str | None,
-        reply_to: int | None,
-    ) -> tuple[int, ...]:
-        count = max(len(files), 1)
-        ids = tuple(range(self._next_id, self._next_id + count))
-        self._next_id += count
-        self.calls.append(SentCall(method, chat_id, files, caption, text, ids, reply_to))
-        return ids
+            count = max(len(files), 1)
+            ids = tuple(range(self._next_id, self._next_id + count))
+            self._next_id += count
+            call = SentCall(method, chat_id, files, caption, text, ids, reply_to, buttons)
+            self.calls.append(call)
+            return ids

@@ -13,9 +13,10 @@ answer either.
 
 **Dispatch.** An update goes through three tables, each open for more entries:
 
-- `Bot.update_handlers`: update kind → handler. `message` is the only kind so far; the kinds in
-  it are the `allowed_updates` of `getUpdates`. A new kind (`callback_query`) is a new entry here,
-  plus its chat in `Update.chat_id` for the chat check.
+- `Bot.update_handlers`: update kind → handler: `message`, and `callback_query` (a tap on a
+  button) while questions for a note are on. The kinds in it are the `allowed_updates` of
+  `getUpdates`. A new kind is a new entry here, plus its chat in `Update.chat_id` for the chat
+  check.
 - `Bot.commands`: command name → `BotCommand` (handler and menu description), for a message that
   starts with a command (`/ingest`, `/ingest@botname`, as a `bot_command` entity at offset 0).
   The commands with a description form the chat's command menu (`setMyCommands`, set at the
@@ -28,6 +29,12 @@ the service's pipeline lock, so an ingest and the weekly check never run at the 
 `/check` runs the folder check now (`Service.check_now`), under the same lock; it is not the
 week's scheduled check. What it answers is decided by `check_answer`.
 
+**Questions for a note.** With `[bot] ask_for_note` on, the bot turns them on in the service
+(`Service.ask_for_notes`): the folder check then asks about each new file (`kita_service.notes`).
+A text reply to a question is the note (a message handler); a tap on its button is "no note"
+(the `callback_query` handler). Either is recorded, then the file is posted under the lock. A
+second answer gets `[bot] note_too_late`.
+
 **Threads.** The bot calls Telegram through its own client (the CLI gives it a `BotApiClient` of
 its own), one request at a time, each in a daemon thread: a long poll in flight never delays the
 shutdown. The pipeline's client and the state database are used only under the pipeline lock
@@ -39,7 +46,7 @@ import contextlib
 import logging
 import shutil
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -47,9 +54,11 @@ from pathlib import Path, PurePosixPath
 from kita_service.config import BOT_TEXTS, format_duration
 from kita_service.errors import FailedStep, StepFailed
 from kita_service.ingest import run_ingest
+from kita_service.notes import Notes, parse_callback_data
 from kita_service.notify import report_failure
 from kita_service.pipeline import CheckResult
 from kita_service.service import Service
+from kita_service.store import NoteOutcome
 from kita_service.telegram import Document, Message, TelegramClient, TelegramError, Update
 from kita_service.templates import TemplateRenderError, time_values
 
@@ -124,7 +133,10 @@ def ingest_args(args: str) -> tuple[bool, str]:
 
 def check_answer(result: CheckResult) -> str | None:
     """The answer (a key of `[bot]`) to a `/check` that completed with `result`; None if the posts
-    themselves are the answer."""
+    themselves are the answer. A check that asked about files says so (`check_asked`, with
+    `count`)."""
+    if result.asked:
+        return "check_asked"
     if result.posted:
         return None
     return "check_nothing_new"
@@ -168,6 +180,11 @@ class Bot:
             "start": BotCommand(self.help),
         }
         self.message_handlers: list[MessageHandler] = []
+        self.notes: Notes | None = None
+        if self.config.ask_for_note:
+            self.notes = service.ask_for_notes()
+            self.update_handlers["callback_query"] = self.handle_callback_query
+            self.message_handlers.append(self.note_reply)
         service.health.poll_timeout = self.config.poll_timeout
 
     @property
@@ -309,15 +326,22 @@ class Bot:
 
     # --- answers ------------------------------------------------------------------------------
 
-    async def answer(self, key: str, reply_to: int, at: datetime | None = None) -> int | None:
-        """Send the answer `key` (`[bot] <key>`, with the time variables of `at`, default now)
-        as a reply to `reply_to`. An empty text sends nothing. Never raises: a failure is logged.
+    async def answer(
+        self,
+        key: str,
+        reply_to: int | None,
+        at: datetime | None = None,
+        extra: Mapping[str, object] | None = None,
+    ) -> int | None:
+        """Send the answer `key` (`[bot] <key>`, with the time variables of `at`, default now,
+        and `extra`) as a reply to `reply_to`. An empty text sends nothing. Never raises: a
+        failure is logged.
         """
         assert key in BOT_TEXTS, key
         service = self.service
         try:
             values = time_values(at or service.clock.now(), service.config.timezone)
-            text = self.config.text(key).render(values)
+            text = self.config.text(key).render(values | dict(extra or {}))
         except TemplateRenderError:
             logger.exception("bot.%s failed; no answer sent", key)
             return None
@@ -392,7 +416,77 @@ class Bot:
             return
         key = check_answer(result)
         if key is not None:
-            await self.answer(key, reply_to)
+            await self.answer(key, reply_to, extra={"count": len(result.asked)})
+
+    # --- answers to a question for a note -----------------------------------------------------
+
+    async def note_reply(self, message: Message, update: Update) -> bool:
+        """A text reply to a question for a note: the note. Not a reply to an open question (or
+        no text) → not handled."""
+        notes = self.notes
+        question = message.reply_to
+        note = message.text.strip()
+        if notes is None or question is None or not note:
+            return False
+        store = self.service.store
+        pending = await self.service.locked(store.pending_note_by_question, question.message_id)
+        if pending is None:
+            return False
+        logger.info("update %d: a note for pending note %d", update.update_id, pending.id)
+        await self._answered(notes, pending.id, NoteOutcome.NOTE, note, message.message_id)
+        return True
+
+    async def handle_callback_query(self, update: Update) -> None:
+        """A tap on a button: "no note" for the question it is on. Every tap is answered
+        (`answerCallbackQuery`), so the phone stops waiting."""
+        query = update.callback_query
+        notes = self.notes
+        if query is None or notes is None:
+            return
+        note_id = parse_callback_data(query.data)
+        if note_id is None:
+            logger.debug("update %d: unknown button %r", update.update_id, query.data)
+            await self._answer_query(query.id)
+            return
+        logger.info("update %d: no note for pending note %d", update.update_id, note_id)
+        reply_to = query.message.message_id if query.message is not None else None
+        await self._answered(notes, note_id, NoteOutcome.NO_NOTE, "", reply_to, query.id)
+
+    async def _answered(
+        self,
+        notes: Notes,
+        note_id: int,
+        outcome: NoteOutcome,
+        note: str,
+        reply_to: int | None,
+        query_id: str | None = None,
+    ) -> None:
+        """Record the answer and post the file; a second answer gets `bot.note_too_late`."""
+        service = self.service
+        result = await service.locked(notes.answer, note_id, outcome, note)
+        if result.note is None:
+            if query_id is not None:
+                await self._answer_query(query_id)
+            return
+        if not result.accepted:
+            if query_id is not None:
+                await self._answer_query(query_id)
+            await self.answer("note_too_late", reply_to)
+            return
+        if query_id is not None:
+            await self._answer_query(query_id, "no_note_toast")
+        await service.locked(notes.finish, note_id)
+
+    async def _answer_query(self, query_id: str, key: str | None = None) -> None:
+        """Answer a button tap, with the notice `[bot] <key>` if given. Never raises."""
+        text = None
+        try:
+            if key is not None:
+                values = time_values(self.service.clock.now(), self.service.config.timezone)
+                text = self.config.text(key).render(values) or None
+            await off_loop(self.client.answer_callback_query, query_id, text)
+        except Exception as e:  # noqa: BLE001 - logged; the phone stops waiting on its own
+            logger.warning("could not answer the button tap: %s", e)
 
     async def _download(self, document: Document, folder: Path, reply_to: int) -> Path | None:
         """Download `document` into `folder` under its own (safe) name; a failure is reported

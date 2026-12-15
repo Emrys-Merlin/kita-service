@@ -18,14 +18,19 @@ from kita_service.errors import ConfigError
 from kita_service.stamp import Pages, Position, StampStyle, check_font, parse_color
 from kita_service.templates import (
     BOT_VARIABLES,
+    CAPTION_LIMIT,
+    CHECK_ASKED_VARIABLES,
     ERROR_VARIABLES,
     EXAMPLE_PAGE,
     INGEST_NAME_VARIABLES,
     MESSAGE_VARIABLES,
+    NOTE_QUESTION_VARIABLES,
+    NOTE_REMINDER_VARIABLES,
     NOTICE_VARIABLES,
     STAMP_VARIABLES,
     Template,
     TemplateRenderError,
+    caption_length,
     check_caption,
     check_file_name,
     check_text,
@@ -75,6 +80,21 @@ DEFAULT_BOT_TOO_LARGE = (
     "Bitte lege sie auf anderem Weg in den Ordner."
 )
 DEFAULT_BOT_CHECK_NOTHING_NEW = "Keine neuen Dateien."
+DEFAULT_BOT_CHECK_ASKED = (
+    "{% if count == 1 %}Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu "
+    "beantwortet hast.{% else %}{{ count }} neue Dateien gefunden. Die Beiträge kommen, sobald du "
+    "die Fragen dazu beantwortet hast.{% endif %}"
+)
+DEFAULT_BOT_NOTE_QUESTION = (
+    "Neue Datei: {{ file_name }} ({{ pages }} Seiten). Antworte auf diese Nachricht mit einer "
+    "Notiz, oder tippe auf „Ohne Notiz“."
+)
+DEFAULT_BOT_NO_NOTE_BUTTON = "Ohne Notiz"
+DEFAULT_BOT_NO_NOTE_TOAST = "Wird ohne Notiz gesendet."
+DEFAULT_BOT_NOTE_REMINDER = (
+    "Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."
+)
+DEFAULT_BOT_NOTE_TOO_LATE = "Diese Datei wurde schon gesendet."
 BOT_TEXTS = {
     "help": DEFAULT_BOT_HELP,
     "received": DEFAULT_BOT_RECEIVED,
@@ -82,8 +102,27 @@ BOT_TEXTS = {
     "not_a_pdf": DEFAULT_BOT_NOT_A_PDF,
     "too_large": DEFAULT_BOT_TOO_LARGE,
     "check_nothing_new": DEFAULT_BOT_CHECK_NOTHING_NEW,
+    "check_asked": DEFAULT_BOT_CHECK_ASKED,
+    "note_question": DEFAULT_BOT_NOTE_QUESTION,
+    "no_note_button": DEFAULT_BOT_NO_NOTE_BUTTON,
+    "no_note_toast": DEFAULT_BOT_NO_NOTE_TOAST,
+    "note_reminder": DEFAULT_BOT_NOTE_REMINDER,
+    "note_too_late": DEFAULT_BOT_NOTE_TOO_LATE,
 }
-"""The bot's answers: config key -> default text. Each is a template with `BOT_VARIABLES`."""
+"""The bot's texts: config key -> default text. Each is a template with `BOT_VARIABLES`, unless
+`BOT_TEXT_VARIABLES` names other ones."""
+BOT_TEXT_VARIABLES: Mapping[str, frozenset[str]] = {
+    "check_asked": CHECK_ASKED_VARIABLES,
+    "note_question": NOTE_QUESTION_VARIABLES,
+    "note_reminder": NOTE_REMINDER_VARIABLES,
+}
+"""The variables of the bot's texts that have more than the time variables."""
+BOT_TEXT_LIMITS: Mapping[str, int] = {"note_question": CAPTION_LIMIT, "no_note_toast": 200}
+"""Texts with a lower limit than a message's 4096 characters: a caption, a callback toast."""
+BOT_TEXTS_REQUIRED = frozenset({"note_question", "no_note_button"})
+"""Texts that must not be empty: the question and its button."""
+DEFAULT_NOTE_REMINDER_AFTER = timedelta(hours=6)
+DEFAULT_NOTE_TIMEOUT = timedelta(hours=12)
 POLL_TIMEOUT_RANGE = (timedelta(seconds=1), timedelta(minutes=5))
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 DEFAULT_HEALTH_PORT = 8081
@@ -193,20 +232,33 @@ class ScheduleConfig:
         return WEEKDAYS[self.weekday - 1]
 
 
+def bot_text_variables(key: str) -> frozenset[str]:
+    """The variables the bot's text `key` may use."""
+    return BOT_TEXT_VARIABLES.get(key, BOT_VARIABLES)
+
+
 def _bot_text(key: str) -> Callable[[], Template]:
-    return lambda: compile_template(BOT_TEXTS[key], BOT_VARIABLES, f"bot.{key}")
+    return lambda: compile_template(BOT_TEXTS[key], bot_text_variables(key), f"bot.{key}")
 
 
 @dataclass(frozen=True)
 class BotConfig:
-    """The Telegram bot that reads the operator's commands (`/ingest`, `/check`, `/help`) in `run`.
+    """The Telegram bot that reads the operator's commands (`/ingest`, `/check`, `/help`) in `run`,
+    and asks for a note before the folder check posts a file.
 
-    Every answer is a template with the time variables; an empty one sends nothing.
+    Every answer is a template with the time variables (some with more); an empty one sends
+    nothing.
     """
 
     enabled: bool = True
     poll_timeout: timedelta = timedelta(seconds=50)
     """How long one `getUpdates` request waits for a message (long polling)."""
+    ask_for_note: bool = True
+    """Ask for a note before posting a file the folder check found (only while the bot runs)."""
+    note_reminder_after: timedelta = DEFAULT_NOTE_REMINDER_AFTER
+    """When, after the question, one reminder is sent if it has no answer."""
+    note_timeout: timedelta = DEFAULT_NOTE_TIMEOUT
+    """When, after the question, the file is posted without a note if it has no answer."""
     help: Template = field(default_factory=_bot_text("help"))
     """The answer to `/start` and `/help`."""
     received: Template = field(default_factory=_bot_text("received"))
@@ -218,7 +270,19 @@ class BotConfig:
     too_large: Template = field(default_factory=_bot_text("too_large"))
     """The answer to an `/ingest` with a PDF over the Bot API's 20 MB download limit."""
     check_nothing_new: Template = field(default_factory=_bot_text("check_nothing_new"))
-    """The answer to a `/check` that posted nothing."""
+    """The answer to a `/check` that posted nothing and asked about nothing."""
+    check_asked: Template = field(default_factory=_bot_text("check_asked"))
+    """The answer to a `/check` that asked about new files (`count`)."""
+    note_question: Template = field(default_factory=_bot_text("note_question"))
+    """The caption of the question for a note (page 1 as a photo)."""
+    no_note_button: Template = field(default_factory=_bot_text("no_note_button"))
+    """The text of the question's button for "no note"."""
+    no_note_toast: Template = field(default_factory=_bot_text("no_note_toast"))
+    """The short notice Telegram shows when the button is tapped."""
+    note_reminder: Template = field(default_factory=_bot_text("note_reminder"))
+    """The reminder to a question without an answer (`remaining`)."""
+    note_too_late: Template = field(default_factory=_bot_text("note_too_late"))
+    """The answer to an answer for a question that was already answered or timed out."""
 
     def text(self, key: str) -> Template:
         """The template of the answer `key` (a key of `BOT_TEXTS`)."""
@@ -428,11 +492,20 @@ def _text_template(
 
 
 def _bot(table: Mapping[str, Any], timezone: ZoneInfo) -> BotConfig:
-    _reject_unknown(table, {"enabled", "poll_timeout", *BOT_TEXTS}, "bot")
+    _reject_unknown(
+        table,
+        {
+            "enabled",
+            "poll_timeout",
+            "ask_for_note",
+            "note_reminder_after",
+            "note_timeout",
+            *BOT_TEXTS,
+        },
+        "bot",
+    )
     defaults = BotConfig()
-    enabled = table.get("enabled", defaults.enabled)
-    if not isinstance(enabled, bool):
-        raise ConfigError(f"bot.enabled: must be true or false, got {enabled!r}")
+    enabled = _bool(table.get("enabled", defaults.enabled), "bot.enabled")
     poll_timeout = parse_duration(
         table.get("poll_timeout", format_duration(defaults.poll_timeout)), "bot.poll_timeout"
     )
@@ -442,27 +515,64 @@ def _bot(table: Mapping[str, Any], timezone: ZoneInfo) -> BotConfig:
             f"bot.poll_timeout: must be between {format_duration(low)} and "
             f"{format_duration(high)}, got {format_duration(poll_timeout)}"
         )
-    texts = {
-        key: _text_template(
-            {key: table[key]} if key in table else {},
-            key,
-            default,
-            BOT_VARIABLES,
-            "bot",
-            timezone,
+    ask_for_note = _bool(table.get("ask_for_note", defaults.ask_for_note), "bot.ask_for_note")
+    reminder_after = parse_duration(
+        table.get("note_reminder_after", format_duration(defaults.note_reminder_after)),
+        "bot.note_reminder_after",
+    )
+    if not reminder_after:
+        raise ConfigError("bot.note_reminder_after: must be more than 0")
+    timeout = parse_duration(
+        table.get("note_timeout", format_duration(defaults.note_timeout)), "bot.note_timeout"
+    )
+    if timeout <= reminder_after:
+        raise ConfigError(
+            f"bot.note_timeout: must be longer than bot.note_reminder_after "
+            f"({format_duration(reminder_after)}), got {format_duration(timeout)}"
         )
-        for key, default in BOT_TEXTS.items()
+    texts = {
+        key: _bot_text_template(table, key, default, timezone) for key, default in BOT_TEXTS.items()
     }
     return BotConfig(
         enabled=enabled,
         poll_timeout=poll_timeout,
-        help=texts["help"],
-        received=texts["received"],
-        already_sent=texts["already_sent"],
-        not_a_pdf=texts["not_a_pdf"],
-        too_large=texts["too_large"],
-        check_nothing_new=texts["check_nothing_new"],
+        ask_for_note=ask_for_note,
+        note_reminder_after=reminder_after,
+        note_timeout=timeout,
+        **texts,
     )
+
+
+def _bot_text_template(
+    table: Mapping[str, Any], key: str, default: str, timezone: ZoneInfo
+) -> Template:
+    """The bot's text `key`, checked with the example values against its own limits."""
+    where = f"bot.{key}"
+    template = compile_template(table.get(key, default), bot_text_variables(key), where)
+    try:
+        text = template.render(example_values(timezone))
+    except TemplateRenderError as e:
+        raise ConfigError(f"{e} (with example values)") from e
+    limit = BOT_TEXT_LIMITS.get(key)
+    if limit is None:
+        try:
+            check_text(text, where)
+        except TemplateRenderError as e:
+            raise ConfigError(f"{e} (with example values)") from e
+    elif caption_length(text) > limit:
+        raise ConfigError(
+            f"{where}: the text is {caption_length(text)} characters long; at most {limit} "
+            "are allowed here (with example values)"
+        )
+    if key in BOT_TEXTS_REQUIRED and not text:
+        raise ConfigError(f"{where}: must not be empty")
+    return template
+
+
+def _bool(raw: object, where: str) -> bool:
+    if not isinstance(raw, bool):
+        raise ConfigError(f"{where}: must be true or false, got {raw!r}")
+    return raw
 
 
 def _stamp(table: Mapping[str, Any], timezone: ZoneInfo, message: MessageConfig) -> StampConfig:
@@ -715,6 +825,7 @@ def work_dir(environ: Mapping[str, str]) -> Path:
 
 __all__ = [
     "BOT_TEXTS",
+    "BOT_TEXT_VARIABLES",
     "BotConfig",
     "Config",
     "ConfigError",
@@ -729,6 +840,7 @@ __all__ = [
     "StampConfig",
     "TelegramConfig",
     "TelegramSettings",
+    "bot_text_variables",
     "config_path",
     "db_path",
     "format_duration",

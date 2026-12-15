@@ -29,6 +29,9 @@ DOWNLOAD_METHOD = "download"
 
 _HTTP_LOGGERS = ("httpx", "httpcore")
 
+Button = tuple[str, str]
+"""An inline keyboard button: (text, callback_data); `callback_data` is at most 64 bytes."""
+
 
 class TelegramError(Exception):
     """A Bot API call failed. Never contains the bot token."""
@@ -55,8 +58,15 @@ class TelegramClient(Protocol):
     `chat_id` is the numeric chat ID (or `@channelname`) as a string.
     """
 
-    def send_photo(self, chat_id: str, photo: Path, caption: str | None = None) -> int:
-        """Send one JPEG as a photo, with an optional caption."""
+    def send_photo(
+        self,
+        chat_id: str,
+        photo: Path,
+        caption: str | None = None,
+        buttons: Sequence[Button] = (),
+    ) -> int:
+        """Send one JPEG as a photo, with an optional caption and inline keyboard `buttons`
+        (one row)."""
         ...
 
     def send_media_group(
@@ -88,6 +98,14 @@ class TelegramClient(Protocol):
         """Set the bot's command menu: (command without `/`, description) pairs."""
         ...
 
+    def answer_callback_query(self, callback_query_id: str, text: str | None = None) -> None:
+        """Answer a button tap; with `text`, Telegram shows it as a short notice."""
+        ...
+
+    def remove_buttons(self, chat_id: str, message_id: int) -> None:
+        """Remove the inline keyboard from the message `message_id` (`editMessageReplyMarkup`)."""
+        ...
+
 
 def quiet_http_loggers() -> None:
     """Keep httpx and httpcore below INFO: httpx logs every request URL, token included."""
@@ -116,8 +134,16 @@ class BotApiClient:
     def close(self) -> None:
         self._http.close()
 
-    def send_photo(self, chat_id: str, photo: Path, caption: str | None = None) -> int:
+    def send_photo(
+        self,
+        chat_id: str,
+        photo: Path,
+        caption: str | None = None,
+        buttons: Sequence[Button] = (),
+    ) -> int:
         data = {"chat_id": chat_id, **_caption(caption)}
+        if buttons:
+            data["reply_markup"] = _keyboard(buttons)
         files = {"photo": _jpeg(photo)}
         return _message_id(self._call("sendPhoto", data, files), "sendPhoto")
 
@@ -191,6 +217,16 @@ class BotApiClient:
         listed = [{"command": name, "description": text} for name, text in commands]
         self._call("setMyCommands", {"commands": json.dumps(listed, ensure_ascii=False)})
 
+    def answer_callback_query(self, callback_query_id: str, text: str | None = None) -> None:
+        data = {"callback_query_id": callback_query_id}
+        if text:
+            data["text"] = text
+        self._call("answerCallbackQuery", data)
+
+    def remove_buttons(self, chat_id: str, message_id: int) -> None:
+        data = {"chat_id": chat_id, "message_id": str(message_id), "reply_markup": _keyboard(())}
+        self._call("editMessageReplyMarkup", data)
+
     def _call(
         self,
         method: str,
@@ -227,6 +263,12 @@ def redact(text: str, secrets: Sequence[str]) -> str:
 
 def _caption(caption: str | None) -> dict[str, str]:
     return {"caption": caption} if caption else {}
+
+
+def _keyboard(buttons: Sequence[Button]) -> str:
+    """An inline keyboard with `buttons` in one row, as JSON; no buttons: an empty keyboard."""
+    row = [{"text": text, "callback_data": data} for text, data in buttons]
+    return json.dumps({"inline_keyboard": [row] if row else []}, ensure_ascii=False)
 
 
 def _jpeg(path: Path) -> tuple[str, bytes, str]:
@@ -269,6 +311,7 @@ __all__ = [
     "DOWNLOAD_METHOD",
     "POLL_MARGIN",
     "BotApiClient",
+    "Button",
     "TelegramClient",
     "TelegramError",
     "quiet_http_loggers",

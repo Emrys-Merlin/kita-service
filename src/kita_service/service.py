@@ -10,6 +10,11 @@ Next to the loop, `Service.run` hosts long-running **tasks** (e.g. a Telegram po
 callables that get the stop event and run until it is set. A task that ends or fails while the
 service is not stopping stops the service with an error.
 
+With questions for a note on (`Service.ask_for_notes`, called by the bot when
+`[bot] ask_for_note` is on), the weekly check and `check_now` ask about each new file instead of
+posting it (`kita_service.notes`), and a tick job looks after the open questions: reminders,
+timeouts, retries.
+
 The pipeline is synchronous. It runs in a worker thread, under `Service.lock`, one at a time:
 `await service.locked(fn, *args)` is the way for every caller (the weekly check, a bot command)
 to use the pipeline, the store or the Telegram client, so the event loop — and the health
@@ -29,6 +34,7 @@ from kita_service.clock import Clock, IsoWeek
 from kita_service.config import Config
 from kita_service.errors import FailedStep, StepFailed
 from kita_service.health import CheckOutcome, HealthState, start_server
+from kita_service.notes import Notes
 from kita_service.notify import (
     Notifier,
     notify_error,
@@ -69,10 +75,31 @@ class Service:
     health: HealthState = field(default_factory=HealthState)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     jobs: list[TickJob] = field(default_factory=list)
+    notes: Notes | None = None
+    """Set by `ask_for_notes`: the folder check asks for a note instead of posting."""
 
     def __post_init__(self) -> None:
         self.health.tick_interval = self.config.schedule.tick
         self.jobs.insert(0, self.weekly_check)
+
+    def ask_for_notes(self) -> Notes:
+        """From now on the folder check asks for a note before it posts a new file, and every
+        tick looks after the open questions. Only for a service whose bot reads the answers."""
+        if self.notes is None:
+            self.notes = Notes(self.pipeline, self.notifier, self.work, self.out)
+            self.jobs.append(self.note_questions)
+        return self.notes
+
+    async def note_questions(self, now: datetime) -> None:
+        """The tick job of the questions for a note: remind, time out, retry, under the lock."""
+        if self.notes is not None:
+            await self.locked(self.notes.reconcile)
+
+    def _check(self) -> CheckResult:
+        """The folder check: asking for a note if that is on, else posting right away."""
+        if self.notes is not None:
+            return self.notes.check(self.source)
+        return check(self.pipeline, self.source, self.work, self.out)
 
     async def locked[**P, T](self, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
         """Run `fn` in a worker thread while holding `lock`."""
@@ -156,7 +183,7 @@ class Service:
         logger.info("weekly check for %s starts", week)
         self.store.record_check_attempt(week, self.clock.now())
         try:
-            result = check(self.pipeline, self.source, self.work, self.out)
+            result = self._check()
         except StepFailed as failure:
             report_failure(self.notifier, failure)
             self.health.record_check(
@@ -168,12 +195,21 @@ class Service:
                 self.config.schedule.retry_interval,
             )
             return
-        posted = len(result.posted)
+        posted, asked = len(result.posted), len(result.asked)
         now = self.clock.now()
+        # Complete once every new file is posted or asked about; the posts follow the answers.
         self.store.record_check_completed(week, now, posted)
-        logger.info("weekly check for %s completed: %d file(s) posted", week, posted)
+        logger.info(
+            "weekly check for %s completed: %d file(s) posted, %d asked about",
+            week,
+            posted,
+            asked,
+        )
         self.health.record_check(CheckOutcome(week, now, "completed", posted=posted))
-        notify_nothing_new_if_due(self.notifier, week, posted=posted)
+        # A file asked about is new: no "nothing new" notice, also while a question from an
+        # earlier `/check` is still waiting for its answer.
+        waiting = self.notes is not None and bool(self.store.open_pending_notes())
+        notify_nothing_new_if_due(self.notifier, week, posted=posted + asked + int(waiting))
         run_succeeded(self.notifier)
 
     def check_now(self, *, reply_to: int | None = None) -> CheckResult:
@@ -186,11 +222,15 @@ class Service:
         """
         logger.info("folder check on request starts")
         try:
-            result = check(self.pipeline, self.source, self.work, self.out)
+            result = self._check()
         except StepFailed as failure:
             report_failure(self.notifier, failure, reply_to=reply_to)
             raise
-        logger.info("folder check on request completed: %d file(s) posted", len(result.posted))
+        logger.info(
+            "folder check on request completed: %d file(s) posted, %d asked about",
+            len(result.posted),
+            len(result.asked),
+        )
         run_succeeded(self.notifier)
         return result
 

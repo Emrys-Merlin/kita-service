@@ -26,12 +26,12 @@ missing.
 | Boolean | `INTEGER`, `0` or `1`. |
 | Enumerations | `TEXT`, one of the values listed with the column. |
 
-Foreign keys are on (`PRAGMA foreign_keys = ON`): `messages.post_id` and `seen_files.post_id`
-refer to `posts.id`.
+Foreign keys are on (`PRAGMA foreign_keys = ON`): `messages.post_id`, `seen_files.post_id`
+and `pending_notes.post_id` refer to `posts.id`.
 
 ## Schema version
 
-The schema version is `PRAGMA user_version`; the current one is **6**. Every command that opens
+The schema version is `PRAGMA user_version`; the current one is **7**. Every command that opens
 the database applies the migrations from the stored version up to its own, each in one
 transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
 appended, never changed.
@@ -48,6 +48,7 @@ older image after a rollback past a schema change.
 | 4 | `service_state` |
 | 5 | `uploads` |
 | 6 | `telegram_updates` |
+| 7 | `pending_notes` |
 
 ## Tables
 
@@ -122,8 +123,10 @@ other size or modification time) is a new entry and therefore unseen.
 |---|---|
 | `posted` | The check posted it (also with `--force`). |
 | `skipped` | Not posted: a completed post with the same SHA-256 already existed, for example from `/ingest` or the same content under another name. |
+| `asked` | Not posted by the check: the operator was [asked for a note](configuration.md#questions-for-a-note) first, and the post follows the answer. `post_id` stays empty; the post is in [`pending_notes`](#pending_notes), under the same `sha256`. |
 
-A file is recorded only once its post is complete (or it was skipped): a file whose post failed
+A file is recorded only once its post is complete, its question is sent (or a question about
+the same content is already open), or it was skipped: a file whose post or question failed
 stays unseen, so the next check fetches it again and resumes the post. Files outside the
 [file selection](configuration.md#file-selection), such as ones older than
 `source.max_age_days`, are never recorded. `once --pdf` records no seen file.
@@ -211,7 +214,7 @@ handles one twice. Updates from other chats are ignored and not recorded. Key: `
 | Column | Type | Null | Meaning |
 |---|---|---|---|
 | `update_id` | `INTEGER` | no | Telegram's id of the update; ids grow. |
-| `kind` | `TEXT` | no | The kind of update, as Telegram names it: `message`. |
+| `kind` | `TEXT` | no | The kind of update, as Telegram names it: `message`, or `callback_query` for a tap on a button. |
 | `handled_at` | `TEXT` | no | Moment the bot finished handling it. |
 
 An update is recorded after it was handled. If kita-service stops between the two, the update is
@@ -219,3 +222,41 @@ handled again after the restart; for `/ingest` that is harmless, because a PDF t
 posted is recognised by its SHA-256 and answered with "already sent", and so is it for `/check`,
 whose files are then seen (or already posted) and not posted again. No message texts or chat
 ids are stored.
+
+### `pending_notes`
+
+Every file the folder check [asked a note for](configuration.md#questions-for-a-note) instead
+of posting it right away (the weekly check and `/check`, while
+[`bot.ask_for_note`](configuration.md#bot) is on): the question, its answer and the post. A
+row is created when the file is found, before its question goes out, and is *open* until
+`post_id` is set. A SHA-256 has at most one open row: the same content under a second name gets
+no second question. Key: `id`.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | no | Row ID; also in the button's `callback_data` (`nonote:ID`). |
+| `sha256` | `TEXT` | no | SHA-256 of the PDF. |
+| `remote_path` | `TEXT` | yes | The remote file it was found as, relative to the base folder. |
+| `local_path` | `TEXT` | no | The copy of the PDF kept until it is posted: `KITA_WORK_DIR/notes/SHA256/NAME`. Deleted (with its folder) once the post is out. |
+| `created_at` | `TEXT` | no | Moment the check found it. |
+| `pages` | `INTEGER` | yes | The PDF's page count, once the question is sent. |
+| `question_message_id` | `INTEGER` | yes | Telegram's message ID of the question; empty until it is sent. A text reply to this message is the note. |
+| `asked_at` | `TEXT` | yes | Moment the question was sent; the reminder and the timeout count from it. Empty: not sent yet (it failed), so the loop sends it. |
+| `reminded_at` | `TEXT` | yes | Moment the one reminder was sent (or was due, with an empty [`bot.note_reminder`](configuration.md#bot)). |
+| `answered_at` | `TEXT` | yes | Moment of the answer or the timeout. |
+| `note` | `TEXT` | yes | The note: the reply's text, trimmed; empty for `no_note` and `timeout`. |
+| `outcome` | `TEXT` | yes | How the question was answered, see below; empty while it waits. Only the first answer is recorded. |
+| `failed_at` | `TEXT` | yes | Moment sending the question, the reminder or the post last failed; the next attempt waits until [`schedule.retry_interval`](configuration.md#schedule) after it. Empty after a success. |
+| `post_id` | `INTEGER` | yes | The post (`posts.id`) once it is out, or the earlier post of the same content if one completed in the meantime. Set: the row is done. |
+
+`outcome` values:
+
+| Value | Meaning |
+|---|---|
+| `note` | A text reply to the question: posted with `note`. |
+| `no_note` | A tap on the button: posted without a note. |
+| `timeout` | No answer within [`bot.note_timeout`](configuration.md#bot): posted without a note. |
+
+A question is sent once per row: once `asked_at` is set it is never sent again. An answer that
+arrives when `outcome` is already set gets [`bot.note_too_late`](configuration.md#bot) and
+changes nothing.

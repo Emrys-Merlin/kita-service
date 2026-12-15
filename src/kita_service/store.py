@@ -15,7 +15,10 @@ The store holds
   sent again in the same ISO week until a run succeeds;
 - the **uploads**: every ingested PDF uploaded to the base folder, so retrying an ingest whose
   post failed does not upload the same file a second time;
-- the **Telegram updates**: every update the bot handled, so a restart never handles one twice.
+- the **Telegram updates**: every update the bot handled, so a restart never handles one twice;
+- the **pending notes**: every file the folder check asked the operator about (a note for its
+  post), with the question, the answer and the post, so a restart neither asks twice nor
+  forgets the reminder and the timeout.
 
 Every moment is stored as ISO 8601 text in UTC, so text order is time order. The schema is
 described in `docs/reference/state-database.md`; a test keeps the two in step.
@@ -45,6 +48,19 @@ class SeenOutcome(StrEnum):
     """Posted by the check (or by `once --force`)."""
     SKIPPED = "skipped"
     """Not posted: a completed post with the same SHA-256 already existed."""
+    ASKED = "asked"
+    """Not posted yet: the operator was asked for a note; the post follows the answer."""
+
+
+class NoteOutcome(StrEnum):
+    """How a question for a note was answered."""
+
+    NOTE = "note"
+    """A text reply: the note."""
+    NO_NOTE = "no_note"
+    """The button "no note"."""
+    TIMEOUT = "timeout"
+    """No answer within `bot.note_timeout`: posted without a note."""
 
 
 class PostSource(StrEnum):
@@ -134,6 +150,40 @@ class Upload:
     uploaded_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PendingNote:
+    """A file the folder check asked the operator about: the question, its answer, its post."""
+
+    id: int
+    sha256: str
+    remote_path: str | None
+    local_path: str
+    """The kept copy of the PDF, until it is posted."""
+    created_at: datetime
+    pages: int | None
+    question_message_id: int | None
+    asked_at: datetime | None
+    reminded_at: datetime | None
+    answered_at: datetime | None
+    note: str | None
+    outcome: NoteOutcome | None
+    failed_at: datetime | None
+    """When sending the question, the reminder or the post last failed; cleared on success."""
+    post_id: int | None
+
+    @property
+    def asked(self) -> bool:
+        return self.asked_at is not None
+
+    @property
+    def answered(self) -> bool:
+        return self.outcome is not None
+
+    @property
+    def done(self) -> bool:
+        return self.post_id is not None
+
+
 # Migration i brings the schema from user_version i to i + 1. Only ever append.
 _MIGRATIONS: tuple[str, ...] = (
     """
@@ -217,6 +267,26 @@ _MIGRATIONS: tuple[str, ...] = (
         kind       TEXT NOT NULL,
         handled_at TEXT NOT NULL
     );
+    """,
+    """
+    CREATE TABLE pending_notes (
+        id                  INTEGER PRIMARY KEY,
+        sha256              TEXT NOT NULL,
+        remote_path         TEXT,
+        local_path          TEXT NOT NULL,
+        created_at          TEXT NOT NULL,
+        pages               INTEGER,
+        question_message_id INTEGER,
+        asked_at            TEXT,
+        reminded_at         TEXT,
+        answered_at         TEXT,
+        note                TEXT,
+        outcome             TEXT,
+        failed_at           TEXT,
+        post_id             INTEGER REFERENCES posts (id)
+    );
+    CREATE INDEX pending_notes_sha256 ON pending_notes (sha256);
+    CREATE INDEX pending_notes_question ON pending_notes (question_message_id);
     """,
 )
 
@@ -553,6 +623,86 @@ class Store:
             (update_id, kind, _utc(at)),
         )
 
+    # Pending notes
+
+    def create_pending_note(
+        self, sha256: str, remote_path: str | None, local_path: str, at: datetime
+    ) -> PendingNote:
+        """A new pending note for the PDF with this SHA-256, not asked yet."""
+        cursor = self._conn.execute(
+            "INSERT INTO pending_notes (sha256, remote_path, local_path, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (sha256, remote_path, local_path, _utc(at)),
+        )
+        assert cursor.lastrowid is not None
+        return self._pending_note(cursor.lastrowid)
+
+    def pending_note(self, note_id: int) -> PendingNote | None:
+        rows = self._pending_notes("WHERE id = ?", (note_id,))
+        return rows[0] if rows else None
+
+    def pending_note_by_question(self, message_id: int) -> PendingNote | None:
+        """The pending note whose question is the message `message_id`, if any."""
+        rows = self._pending_notes("WHERE question_message_id = ?", (message_id,))
+        return rows[0] if rows else None
+
+    def open_pending_note(self, sha256: str) -> PendingNote | None:
+        """The pending note of the PDF with this SHA-256 that is not posted yet, if any."""
+        rows = self._pending_notes("WHERE sha256 = ? AND post_id IS NULL", (sha256,))
+        return rows[0] if rows else None
+
+    def open_pending_notes(self) -> list[PendingNote]:
+        """Every pending note that is not posted yet, oldest first."""
+        return self._pending_notes("WHERE post_id IS NULL", ())
+
+    def record_question(self, note_id: int, message_id: int, pages: int, at: datetime) -> None:
+        """Record the question as sent (call right after Telegram confirmed it)."""
+        self._conn.execute(
+            "UPDATE pending_notes SET question_message_id = ?, pages = ?, asked_at = ?,"
+            " failed_at = NULL WHERE id = ?",
+            (message_id, pages, _utc(at), note_id),
+        )
+
+    def record_reminder(self, note_id: int, at: datetime) -> None:
+        self._conn.execute(
+            "UPDATE pending_notes SET reminded_at = ?, failed_at = NULL WHERE id = ?",
+            (_utc(at), note_id),
+        )
+
+    def record_answer(self, note_id: int, outcome: NoteOutcome, note: str, at: datetime) -> bool:
+        """Record the answer, unless the question already has one. True if it was recorded."""
+        cursor = self._conn.execute(
+            "UPDATE pending_notes SET outcome = ?, note = ?, answered_at = ?"
+            " WHERE id = ? AND outcome IS NULL AND post_id IS NULL",
+            (outcome.value, note, _utc(at), note_id),
+        )
+        return cursor.rowcount == 1
+
+    def record_note_failure(self, note_id: int, at: datetime) -> None:
+        """Sending the question, the reminder or the post failed at `at`."""
+        self._conn.execute(
+            "UPDATE pending_notes SET failed_at = ? WHERE id = ?", (_utc(at), note_id)
+        )
+
+    def record_note_posted(self, note_id: int, post_id: int) -> None:
+        """The file is posted (or was found posted already) as `post_id`: the note is done."""
+        self._conn.execute(
+            "UPDATE pending_notes SET post_id = ?, failed_at = NULL WHERE id = ?",
+            (post_id, note_id),
+        )
+
+    def _pending_note(self, note_id: int) -> PendingNote:
+        note = self.pending_note(note_id)
+        if note is None:
+            raise KeyError(f"no pending note {note_id}")
+        return note
+
+    def _pending_notes(self, where: str, params: tuple) -> list[PendingNote]:
+        rows = self._conn.execute(
+            f"SELECT {_NOTE_COLUMNS} FROM pending_notes {where} ORDER BY id", params
+        ).fetchall()
+        return [_pending(row) for row in rows]
+
     # Error notifications
 
     def error_notified(self, week: IsoWeek, step: str, error: str) -> bool:
@@ -622,6 +772,46 @@ _POST_COLUMNS = (
     "id, sha256, file_name, source, iso_year, iso_week, started_at, completed_at, forced"
 )
 
+_NOTE_COLUMNS = (
+    "id, sha256, remote_path, local_path, created_at, pages, question_message_id, asked_at,"
+    " reminded_at, answered_at, note, outcome, failed_at, post_id"
+)
+
+
+def _pending(row: tuple) -> PendingNote:
+    (
+        note_id,
+        sha256,
+        remote_path,
+        local_path,
+        created,
+        pages,
+        question,
+        asked,
+        reminded,
+        answered,
+        note,
+        outcome,
+        failed,
+        post_id,
+    ) = row
+    return PendingNote(
+        note_id,
+        sha256,
+        remote_path,
+        local_path,
+        datetime.fromisoformat(created),
+        pages,
+        question,
+        _moment(asked),
+        _moment(reminded),
+        _moment(answered),
+        note,
+        None if outcome is None else NoteOutcome(outcome),
+        _moment(failed),
+        post_id,
+    )
+
 
 def _seen(row: tuple) -> SeenFile:
     path, size, mod_time, first_seen_at, sha256, outcome, post_id = row
@@ -653,6 +843,8 @@ def _post(row: tuple) -> Post:
 __all__ = [
     "SCHEMA_VERSION",
     "ErrorNotification",
+    "NoteOutcome",
+    "PendingNote",
     "Post",
     "PostSource",
     "SeenFile",

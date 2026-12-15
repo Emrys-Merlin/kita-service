@@ -51,7 +51,16 @@ names the key (for example `render.dpii`).
 | `bot.already_sent` | `"Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."` | the same | The answer when the PDF was posted before. |
 | `bot.not_a_pdf` | `"Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."` | the same | The answer to `/ingest` without a PDF. |
 | `bot.too_large` | `"Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."` | the same | The answer to `/ingest` with a file over 20 MB. |
-| `bot.check_nothing_new` | `"Keine neuen Dateien."` | the same | The answer to `/check` when it posted nothing. |
+| `bot.check_nothing_new` | `"Keine neuen Dateien."` | the same | The answer to `/check` when it posted nothing and asked about nothing. |
+| `bot.check_asked` | *(German text with `count`, see the example file)* | the same, with `count` | The answer to `/check` when it asked for a note about new files. |
+| `bot.ask_for_note` | `true` | `true` or `false` | Ask for a note before the folder check posts a new file, see [Questions for a note](#questions-for-a-note). `false`: post right away. |
+| `bot.note_reminder_after` | `"6h"` | a [duration](#durations), more than 0 | When, counted from the question, one reminder is sent if it has no answer. |
+| `bot.note_timeout` | `"12h"` | a [duration](#durations), longer than `bot.note_reminder_after` | When, counted from the question, the file is posted without a note if it has no answer. |
+| `bot.note_question` | `"Neue Datei: {{ file_name }} ({{ pages }} Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe auf „Ohne Notiz“."` | a [template](templates.md) with `file_name` and `pages`, not empty, at most 1024 characters rendered | The question's caption. |
+| `bot.no_note_button` | `"Ohne Notiz"` | a [template](templates.md), not empty | The text of the question's button. |
+| `bot.no_note_toast` | `"Wird ohne Notiz gesendet."` | a [template](templates.md), at most 200 characters rendered | The short notice Telegram shows when the button is tapped. Empty: none. |
+| `bot.note_reminder` | `"Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."` | a [template](templates.md) with `file_name`, `pages` and `remaining`, at most 4096 characters rendered | The reminder. Empty: no reminder. |
+| `bot.note_too_late` | `"Diese Datei wurde schon gesendet."` | a [template](templates.md), at most 4096 characters rendered | The answer to an answer for a question that was already answered or timed out. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -233,8 +242,9 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
   report the service down; a failed `/ingest` or `/check` does not.
 - **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`,
-  `bot.too_large` and `bot.check_nothing_new` are the bot's answers, [Jinja2 templates](templates.md) with the
-  [time variables](templates.md#variables), checked when the config loads. In
+  `bot.too_large`, `bot.check_nothing_new` and `bot.check_asked` are the bot's answers,
+  [Jinja2 templates](templates.md) with the [time variables](templates.md#variables) (`bot.check_asked`
+  also gets `count`), checked when the config loads. In
   `bot.already_sent` the time variables are those of the moment the earlier post completed, so
   `{{ date }}` is the day it was sent; in the others they are the current time. An empty text
   sends no answer. Error messages use [`errors.template`](#errors) instead.
@@ -255,10 +265,46 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   als Beitrag zurückschicken", `/check`: "Ordner jetzt nach neuen PDFs durchsuchen", `/help`:
   "Kurze Anleitung") are fixed.
 
+### Questions for a note
+
+A post's message can carry a short **note** ([`note`](templates.md#variables); the default
+[`message.template`](#message) appends it: `KW 51/2026 Sommerfest`). `/ingest` takes it with the
+command. For the files the **folder check** finds — the weekly check and
+[`/check`](cli.md#check-command) — the bot asks for it, while `bot.ask_for_note` is `true` (the
+default) and the bot runs ([`bot.enabled`](#bot)). Without the bot nobody could answer, so
+`bot.enabled = false` posts right away; so do [`once`](cli.md#once) and `/ingest`, always.
+
+1. **The question.** For each new file, oldest first, instead of the post: page 1 as a photo
+   (stamped if the [stamp](#stamp) is on) with the caption `bot.note_question` and one button,
+   `bot.no_note_button`. The file is kept in `KITA_WORK_DIR/notes/SHA256/` until it is posted,
+   recorded in [`pending_notes`](state-database.md#pending_notes), and recorded as seen
+   (`asked`). A file whose content already has an open question (the same PDF under a second
+   name) gets no second one. The weekly check is complete once every new file is asked about;
+   a file asked about counts as new, so no ["nothing new" notice](#notices) goes out.
+2. **The answer.** A text reply to the question (Telegram's *Reply*) is the note, trimmed. A tap
+   on the button means no note; Telegram shows `bot.no_note_toast`. Either way the button is
+   removed and the file is posted at once, with the note in its message. Only the first answer
+   counts: a later one, or one after the timeout, gets `bot.note_too_late` as a reply and posts
+   nothing. Answers from other chats are ignored, like every message from them.
+3. **No answer.** `bot.note_reminder_after` after the question, one reminder goes out as a reply
+   to it (`bot.note_reminder`; `remaining` is the time left, in German, rounded to a quarter of
+   an hour: `6 Stunden`). `bot.note_timeout` after the question, the file is posted without a
+   note and the button is removed. Both are checked on every [tick](#schedule) against the
+   state database, so they also happen after a restart; a service that was down past the timeout
+   posts at once, without the reminder.
+4. **Failures.** A question, reminder or post that fails sends an [error message](#errors) —
+   as a reply to the question (or to `/check`), the first time — and is tried again
+   [`schedule.retry_interval`](#schedule) later, until it succeeds. A question is never sent
+   twice for the same file, and a post that stopped halfway resumes.
+
+The questions, the answers and the posts all run under the same lock as the weekly check,
+`/check` and `/ingest`, one at a time. If the same PDF was posted another way while its question
+waited (by `/ingest`, say), the answer sends nothing and gets `bot.note_too_late`.
+
 ### Durations
 
-`schedule.catch_up`, `schedule.retry_interval`, `schedule.tick` and `bot.poll_timeout` are
-durations: whole numbers, each followed by a unit — `d` (days), `h` (hours), `m` (minutes), `s` (seconds) — written
+`schedule.catch_up`, `schedule.retry_interval`, `schedule.tick`, `bot.poll_timeout`,
+`bot.note_reminder_after` and `bot.note_timeout` are durations: whole numbers, each followed by a unit — `d` (days), `h` (hours), `m` (minutes), `s` (seconds) — written
 together without spaces: `"48h"`, `"30m"`, `"60s"`, `"1d12h"`, `"1h30m"`.
 
 Each later issue adds its own keys here.
@@ -334,9 +380,18 @@ The [bot](#bot) reads with these calls:
 | Call | When |
 |---|---|
 | `setMyCommands` | Once at the start of `run`: the command menu. |
-| `getUpdates` | Continuously, with `timeout` = [`bot.poll_timeout`](#bot), `allowed_updates` = `["message"]` and `offset` = the update after the last handled one. The request may take 10 s longer than the timeout before it counts as failed. |
+| `getUpdates` | Continuously, with `timeout` = [`bot.poll_timeout`](#bot), `allowed_updates` = `["message", "callback_query"]` (`["message"]` while [`bot.ask_for_note`](#questions-for-a-note) is `false`) and `offset` = the update after the last handled one. The request may take 10 s longer than the timeout before it counts as failed. |
 | `getFile`, then a download from `api.telegram.org/file/bot…/PATH` | For each `/ingest` with a PDF of at most 20 MB. |
-| `sendMessage` | For each answer, as a reply to the command. |
+| `sendMessage` | For each answer, as a reply to the command (or to the note, or the question). |
+| `answerCallbackQuery` | For each tap on a button, with [`bot.no_note_toast`](#bot) as its notice when the tap counts. |
+
+For the [questions for a note](#questions-for-a-note) the service sends with its own connection:
+
+| Call | When |
+|---|---|
+| `sendPhoto` with `reply_markup` | The question: page 1, the caption, an inline keyboard with one button whose `callback_data` is `nonote:ID` (the row in [`pending_notes`](state-database.md#pending_notes)). |
+| `sendMessage` | The reminder, as a reply to the question. |
+| `editMessageReplyMarkup` | After the answer or the timeout: removes the button from the question. A failure is only logged. |
 
 The bot uses a connection of its own, so a long poll never waits for a post being sent, or the
 other way round. The bot token is part of every URL and appears in no log line or error message.
