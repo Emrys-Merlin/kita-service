@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -44,6 +45,10 @@ STAMP_FONT_SIZE_RANGE = (0.005, 0.5)
 STAMP_MARGIN_RANGE = (0.0, 0.25)
 DEFAULT_ERROR_TEMPLATE = "⚠️ kita-service: {{ step }} failed — {{ error }}"
 DEFAULT_NOTHING_NEW = "Diese Woche keine neue PDF gefunden."
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+DEFAULT_HEALTH_PORT = 8081
+MAX_CATCH_UP = timedelta(days=7)
+TICK_RANGE = (timedelta(seconds=1), timedelta(hours=1))
 
 
 @dataclass(frozen=True)
@@ -117,6 +122,26 @@ class TelegramConfig:
 
 
 @dataclass(frozen=True)
+class ScheduleConfig:
+    """When the weekly folder check runs: a weekly slot, a catch-up window and the loop tick."""
+
+    weekday: int = 7
+    """ISO weekday of the slot: 1 Monday … 7 Sunday."""
+    at: time = field(default_factory=lambda: time(18, 0))
+    """Wall-clock time of the slot, in the config timezone."""
+    catch_up: timedelta = timedelta(hours=48)
+    """How long after the slot a check that has not completed is still run."""
+    retry_interval: timedelta = timedelta(minutes=30)
+    """How long after a failed attempt the check is tried again."""
+    tick: timedelta = timedelta(seconds=60)
+    """How often the reconcile loop looks at what is due."""
+
+    @property
+    def weekday_name(self) -> str:
+        return WEEKDAYS[self.weekday - 1]
+
+
+@dataclass(frozen=True)
 class Config:
     """The whole config file."""
 
@@ -128,6 +153,7 @@ class Config:
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
     errors: ErrorsConfig = field(default_factory=ErrorsConfig)
     notices: NoticesConfig = field(default_factory=NoticesConfig)
+    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
 
 
 @dataclass(frozen=True)
@@ -177,7 +203,17 @@ def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate the parsed TOML `data`; missing keys take their defaults."""
     _reject_unknown(
         data,
-        {"timezone", "render", "source", "message", "stamp", "telegram", "errors", "notices"},
+        {
+            "timezone",
+            "render",
+            "source",
+            "message",
+            "stamp",
+            "telegram",
+            "errors",
+            "notices",
+            "schedule",
+        },
         "config",
     )
     timezone = _timezone(data.get("timezone", DEFAULT_TIMEZONE))
@@ -209,6 +245,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
                 timezone,
             )
         ),
+        schedule=_schedule(_table(data.get("schedule"), "schedule")),
     )
 
 
@@ -341,6 +378,78 @@ def _stamp(table: Mapping[str, Any], timezone: ZoneInfo, message: MessageConfig)
     )
 
 
+_DURATION = re.compile(r"(?:\d+[dhms])+")
+_DURATION_PART = re.compile(r"(\d+)([dhms])")
+_UNITS = {
+    "d": timedelta(days=1),
+    "h": timedelta(hours=1),
+    "m": timedelta(minutes=1),
+    "s": timedelta(seconds=1),
+}
+_TIME = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+
+
+def parse_duration(raw: object, where: str) -> timedelta:
+    """A duration such as `"48h"`, `"30m"`, `"60s"`, `"2d"` or `"1h30m"`."""
+    if not isinstance(raw, str) or not _DURATION.fullmatch(raw.strip()):
+        raise ConfigError(
+            f'{where}: must be a duration such as "48h", "30m", "60s" or "1h30m" '
+            f"(units d, h, m, s), got {raw!r}"
+        )
+    return sum(
+        (int(n) * _UNITS[unit] for n, unit in _DURATION_PART.findall(raw)), start=timedelta()
+    )
+
+
+def format_duration(duration: timedelta) -> str:
+    """`duration` in hours, minutes and seconds: `48h`, `30m`, `1h30m`, `1m`, `0s`."""
+    seconds = int(duration.total_seconds())
+    parts = []
+    for unit, size in (("h", 3600), ("m", 60), ("s", 1)):
+        if seconds >= size:
+            parts.append(f"{seconds // size}{unit}")
+            seconds %= size
+    return "".join(parts) or "0s"
+
+
+def _schedule(table: Mapping[str, Any]) -> ScheduleConfig:
+    _reject_unknown(table, {"weekday", "time", "catch_up", "retry_interval", "tick"}, "schedule")
+    defaults = ScheduleConfig()
+    weekday = table.get("weekday", defaults.weekday_name)
+    if not isinstance(weekday, str) or weekday.strip().lower() not in WEEKDAYS:
+        raise ConfigError(
+            f"schedule.weekday: must be one of {', '.join(WEEKDAYS)}; got {weekday!r}"
+        )
+    raw_time = table.get("time", f"{defaults.at:%H:%M}")
+    match = _TIME.fullmatch(raw_time.strip()) if isinstance(raw_time, str) else None
+    if match is None:
+        raise ConfigError(f"schedule.time: must be HH:MM (00:00-23:59), got {raw_time!r}")
+    catch_up = parse_duration(
+        table.get("catch_up", format_duration(defaults.catch_up)), "schedule.catch_up"
+    )
+    if not timedelta() < catch_up < MAX_CATCH_UP:
+        raise ConfigError(
+            f"schedule.catch_up: must be more than 0 and less than 7 days (the next week's "
+            f"check), got {format_duration(catch_up)}"
+        )
+    retry = parse_duration(
+        table.get("retry_interval", format_duration(defaults.retry_interval)),
+        "schedule.retry_interval",
+    )
+    if not retry:
+        raise ConfigError("schedule.retry_interval: must be more than 0")
+    tick = parse_duration(table.get("tick", format_duration(defaults.tick)), "schedule.tick")
+    if not TICK_RANGE[0] <= tick <= TICK_RANGE[1]:
+        raise ConfigError(f"schedule.tick: must be between 1s and 1h, got {format_duration(tick)}")
+    return ScheduleConfig(
+        weekday=WEEKDAYS.index(weekday.strip().lower()) + 1,
+        at=time(int(match[1]), int(match[2])),
+        catch_up=catch_up,
+        retry_interval=retry,
+        tick=tick,
+    )
+
+
 def _choice[E: (Pages, Position)](raw: object, kind: type[E], where: str) -> E:
     allowed = [member.value for member in kind]
     if not isinstance(raw, str) or raw not in allowed:
@@ -445,6 +554,16 @@ def db_path(environ: Mapping[str, str]) -> Path:
     return Path(environ.get("KITA_DB", "").strip() or DEFAULT_DB_PATH)
 
 
+def health_port(environ: Mapping[str, str]) -> int:
+    """The port of the health endpoint: `KITA_HEALTH_PORT` (default 8081); 0 turns it off."""
+    raw = environ.get("KITA_HEALTH_PORT", "").strip()
+    if not raw:
+        return DEFAULT_HEALTH_PORT
+    if not raw.isdigit() or int(raw) > 65535:
+        raise ConfigError(f"KITA_HEALTH_PORT must be a port number 0-65535 (0: off), got {raw!r}")
+    return int(raw)
+
+
 def work_dir(environ: Mapping[str, str]) -> Path:
     """Where fetched files go: `KITA_WORK_DIR`, else `kita-service/work` in the temp dir."""
     raw = environ.get("KITA_WORK_DIR", "").strip()
@@ -459,15 +578,19 @@ __all__ = [
     "NoticesConfig",
     "RcloneLocation",
     "RenderConfig",
+    "ScheduleConfig",
     "SourceConfig",
     "StampConfig",
     "TelegramConfig",
     "TelegramSettings",
     "config_path",
     "db_path",
+    "format_duration",
+    "health_port",
     "load_config",
     "log_level",
     "parse_config",
+    "parse_duration",
     "rclone_location",
     "telegram_settings",
     "work_dir",

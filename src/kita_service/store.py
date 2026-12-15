@@ -9,6 +9,8 @@ The store holds
 - the **sent messages** of each post, one row per step (`album:1`, `document`, …), recorded right
   after Telegram confirmed it, so a post that failed halfway resumes with the next step;
 - the **weekly checks**: one row per ISO week, for the schedule and the "nothing new" notice;
+- the **service state**: when `run` first ran, so a new installation does not report weeks
+  from before it as missed;
 - the **error notifications**: every error message sent to the chat, so the same error is not
   sent again in the same ISO week until a run succeeds.
 
@@ -98,6 +100,8 @@ class WeeklyCheck:
     """How many files the completed check posted."""
     notice_sent_at: datetime | None
     notice_message_id: int | None
+    missed_reported_at: datetime | None = None
+    """When the check was reported as missed: its catch-up window ended before it completed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +179,15 @@ _MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX error_notifications_key
         ON error_notifications (iso_year, iso_week, step, error);
     """,
+    """
+    ALTER TABLE weekly_checks ADD COLUMN missed_reported_at TEXT;
+    """,
+    """
+    CREATE TABLE service_state (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        first_run_at TEXT NOT NULL
+    );
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
@@ -198,7 +211,8 @@ class Store:
 
     def __init__(self, path: str | Path, *, _conn: sqlite3.Connection | None = None) -> None:
         try:
-            self._conn = _conn or sqlite3.connect(path, autocommit=True)
+            # The service runs the pipeline in a worker thread, one at a time (under its lock).
+            self._conn = _conn or sqlite3.connect(path, autocommit=True, check_same_thread=False)
             self._conn.execute("PRAGMA foreign_keys = ON")
             self._migrate()
         except sqlite3.Error as e:
@@ -207,7 +221,7 @@ class Store:
     @classmethod
     def snapshot(cls, path: str | Path) -> Self:
         """An in-memory copy of the database at `path` (empty if there is no file)."""
-        conn = sqlite3.connect(":memory:", autocommit=True)
+        conn = sqlite3.connect(":memory:", autocommit=True, check_same_thread=False)
         file = Path(path)
         if str(path) != ":memory:" and file.exists():
             try:
@@ -389,12 +403,13 @@ class Store:
     def weekly_check(self, week: IsoWeek) -> WeeklyCheck | None:
         row = self._conn.execute(
             "SELECT iso_year, iso_week, last_attempt_at, completed_at, posted, notice_sent_at,"
-            " notice_message_id FROM weekly_checks WHERE iso_year = ? AND iso_week = ?",
+            " notice_message_id, missed_reported_at FROM weekly_checks"
+            " WHERE iso_year = ? AND iso_week = ?",
             (week.year, week.week),
         ).fetchone()
         if row is None:
             return None
-        year, number, attempt, completed, posted, notice, notice_id = row
+        year, number, attempt, completed, posted, notice, notice_id, missed = row
         return WeeklyCheck(
             IsoWeek(year, number),
             _moment(attempt),
@@ -402,6 +417,7 @@ class Store:
             posted,
             _moment(notice),
             notice_id,
+            _moment(missed),
         )
 
     def check_completed(self, week: IsoWeek) -> bool:
@@ -436,6 +452,10 @@ class Store:
     def record_nothing_new_notice(self, week: IsoWeek, at: datetime, message_id: int) -> None:
         self._upsert_week(week, notice_sent_at=_utc(at), notice_message_id=message_id)
 
+    def record_missed_reported(self, week: IsoWeek, at: datetime) -> None:
+        """Record that the check for `week` was reported as missed (its catch-up window ended)."""
+        self._upsert_week(week, missed_reported_at=_utc(at))
+
     def _upsert_week(self, week: IsoWeek, **values: str | int) -> None:
         columns = list(values)  # only the fixed keyword names above, never user input
         self._conn.execute(
@@ -444,6 +464,20 @@ class Store:
             " ON CONFLICT (iso_year, iso_week) DO UPDATE SET "
             + ", ".join(f"{c} = excluded.{c}" for c in columns),
             (week.year, week.week, *values.values()),
+        )
+
+    # Service state
+
+    def first_run(self) -> datetime | None:
+        """When `run` first ran against this database; None if it never did."""
+        row = self._conn.execute("SELECT first_run_at FROM service_state WHERE id = 1").fetchone()
+        return None if row is None else _moment(row[0])
+
+    def record_first_run(self, at: datetime) -> None:
+        """Record `at` as the first run, unless one is recorded already."""
+        self._conn.execute(
+            "INSERT INTO service_state (id, first_run_at) VALUES (1, ?) ON CONFLICT DO NOTHING",
+            (_utc(at),),
         )
 
     # Error notifications

@@ -18,7 +18,8 @@ Traceback (most recent call last):
   …
 ```
 
-`kita-service once` also prints the error to stderr and exits with 1.
+`kita-service once` also prints the error to stderr and exits with 1. `kita-service run` keeps
+running and tries the weekly check again later ([schedule](../../reference/configuration.md#schedule)).
 
 You get the same error at most once per ISO week; the failure keeps being logged on every
 attempt. After a run that succeeds, the same error is reported again if it comes back
@@ -106,6 +107,22 @@ The post could not be sent to Telegram, or could not be recorded.
 
 Messages sent before the failure stay sent; the next attempt sends only the missing ones
 ([resume](../../reference/cli.md#sending)).
+
+### `schedule`
+
+The weekly check did not complete before its catch-up window ended, for example
+`the weekly check for 2026-W50 did not complete before its catch-up window ended (2026-12-15
+18:00 CET); new files are picked up by the next week's check`. Sent once per week.
+
+- Look for an earlier error message of that week: the check kept failing in that step, and its
+  section above says what to do.
+- No earlier error: the service was not running during the whole window (the host was off or
+  the service stopped). Nothing to fix. A new installation does not get this message for weeks
+  before its first start.
+
+The files that were not posted are posted by the next week's check. To post them now, run
+`kita-service once` (for example `podman exec kita-service kita-service once`, with your
+container's name).
 
 ## No message at all
 

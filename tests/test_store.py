@@ -40,6 +40,7 @@ def test_migrates_empty_db(tmp_path: Path) -> None:
         "messages",
         "posts",
         "seen_files",
+        "service_state",
         "weekly_checks",
     ]
     conn.close()
@@ -68,9 +69,34 @@ def test_migrates_version_1(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == SCHEMA_VERSION == 2
+        assert store.schema_version == SCHEMA_VERSION == 4
         assert [post.file_name for post in store.posts()] == ["a.pdf"]
         assert store.error_notifications() == []
+
+
+def test_migrates_version_2_keeps_weekly_checks(tmp_path: Path) -> None:
+    """A database of schema version 2 gets `missed_reported_at`; its weekly checks stay."""
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db, autocommit=True)
+    conn.executescript(
+        f"BEGIN; {_MIGRATIONS[0]}; {_MIGRATIONS[1]}; PRAGMA user_version = 2; COMMIT;"
+    )
+    conn.execute(
+        "INSERT INTO weekly_checks (iso_year, iso_week, completed_at, posted)"
+        " VALUES (2026, 51, ?, 1)",
+        (T0.isoformat(),),
+    )
+    conn.close()
+    with Store(db) as store:
+        assert store.schema_version == SCHEMA_VERSION
+        check = store.weekly_check(WEEK)
+        assert check is not None
+        assert (check.completed_at, check.posted, check.missed_reported_at) == (T0, 1, None)
+        store.record_missed_reported(WEEK, T0)
+        check = store.weekly_check(WEEK)
+        assert check is not None
+        assert check.missed_reported_at == T0
+        assert check.completed_at == T0  # other columns untouched
 
 
 def test_newer_schema_refused(tmp_path: Path) -> None:

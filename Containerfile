@@ -64,5 +64,5 @@ LABEL org.opencontainers.image.title="kita-service" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$REVISION"
 ENTRYPOINT ["kita-service"]
-# No CMD yet: `kita-service run` (the long-running service) arrives with its issue, which adds
-# CMD ["run"] here.
+# The long-running service by default; `podman run … IMAGE once --dry-run` runs another command.
+CMD ["run"]

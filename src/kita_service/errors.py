@@ -28,6 +28,8 @@ class FailedStep(StrEnum):
     """Rendering the post's message from its template."""
     SEND = "send"
     """Checking the post against Telegram's limits, sending it and recording it."""
+    SCHEDULE = "schedule"
+    """The weekly check did not complete before its catch-up window ended (reported once)."""
 
 
 class StepFailed(Exception):

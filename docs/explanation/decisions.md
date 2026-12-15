@@ -107,9 +107,10 @@ kita-service runs the same way as its sibling project odin: one rootless podman 
 started by a systemd Quadlet unit, that stays up and checks on every tick what is due, given the
 config, the state database and the current time. It never "sleeps until Monday". The reasons:
 
-- **Catch-up.** If the host was off at the scheduled time, the next tick sees that this week's
-  post is still missing and sends it — within a configurable grace period, so a week-old post is
-  not sent out of the blue.
+- **Catch-up.** If the host was off at the scheduled time, the next tick sees that the week's
+  folder check has not completed and runs it — within a configurable catch-up window, so files
+  are not posted days late out of the blue. A window that ends without a completed check is
+  reported once; the files wait for the next week's check.
 - **Exactly once.** Every sent message is recorded in the state database, together with the
   source file's identity. A retry, a restart or a catch-up never sends the same thing twice; a
   run that failed halfway continues where it stopped.
