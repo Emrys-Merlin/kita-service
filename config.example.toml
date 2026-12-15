@@ -116,6 +116,9 @@ already_sent = "Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force 
 not_a_pdf = "Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."
 # The answer to /ingest with a file over 20 MB, the most a bot may download.
 too_large = "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."
+# The first answer to /check, sent at once, before the check runs (also while an /ingest is still
+# running, which the check waits for).
+check_started = "Suche nach neuen Dateien …"
 # The answer to /check when it found nothing new in the folder. New files get check_asked
 # below; with ask_for_note = false their posts are the answer.
 check_nothing_new = "Keine neuen Dateien."

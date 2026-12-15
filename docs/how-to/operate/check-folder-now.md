@@ -21,7 +21,10 @@ the folder: it would be stored a second time, under a name with a counter.
 1. Put the PDF into the base folder (`KITA_RCLONE_PATH`), not into a subfolder, and wait until
    the upload is finished. Its name has to match
    [`source.pattern`](../../reference/configuration.md#file-selection).
-2. In the chat with the bot, send `/check` (or pick it from the command menu).
+2. In the chat with the bot, send `/check` (or pick it from the command menu). The bot
+   answers `Suche nach neuen Dateien …` at once, then runs the check. If an `/ingest` or the
+   weekly check is still running, the check waits for it, which can take a minute; the answer
+   shows that the bot got the command.
 
 ## Answer the question for a note
 
@@ -57,11 +60,12 @@ The texts below are the defaults; your
 
 | Answer | Meaning | What to do |
 |---|---|---|
+| `Suche nach neuen Dateien …` | The bot got the command; the check starts now, or as soon as a running job is done. | Wait for one of the answers below. |
 | one question per new file, then `2 neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.` | The check found new files. | [Answer each question](#answer-the-question-for-a-note), then forward the posts. |
 | one post (page images, message, PDF) per new file, oldest first | Done, without questions: [`bot.ask_for_note`](../../reference/configuration.md#bot) is `false`. | Forward the posts. |
 | `Keine neuen Dateien.` | The check found nothing to post: no new file, or only files that were posted before (by `/ingest`, for example). | Check that the file is in the base folder, matches `source.pattern` and is not older than [`source.max_age_days`](../../reference/configuration.md#file-selection), then send `/check` again. A file that was posted before is not posted again; use `kita-service once --force` for that. |
 | `⚠️ kita-service: STEP failed — …` | Something went wrong. The questions and posts sent before the failure stay sent. | Look up the step in [Troubleshoot](troubleshoot.md#error-messages-by-step), then send `/check` again: it continues with the file that failed. A failed post after your answer (the error is a reply to the question) is retried by the bot on its own, after [`schedule.retry_interval`](../../reference/configuration.md#schedule). |
-| no answer at all | The bot did not get or did not accept the message. | See [The bot does not answer](troubleshoot.md#the-bot-does-not-answer). |
+| no answer at all (not even `Suche nach neuen Dateien …`) | The bot did not get or did not accept the message. | See [The bot does not answer](troubleshoot.md#the-bot-does-not-answer). |
 
 `/check` does not replace the weekly check: that still runs at its slot, and asks only about
 what `/check` has not found yet.

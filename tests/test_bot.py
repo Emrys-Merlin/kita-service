@@ -56,6 +56,7 @@ STRANGER = "666"
 PDF = b"%PDF-1.4 Wochenplan"
 RECEIVED = "PDF erhalten, wird hochgeladen …"
 NOTHING_NEW = "Keine neuen Dateien."
+STARTED = "Suche nach neuen Dateien …"
 
 
 # --- building updates ----------------------------------------------------------------------------
@@ -663,9 +664,11 @@ def test_check_posts_every_new_file_oldest_first(tmp_path: Path, store: Store) -
     s = Setup(tmp_path, store=store, source=source)
     first = check_update(1, "/check@kita_bot")
     s.handle(first)
-    assert s.methods() == ["sendMediaGroup", "sendDocument"] * 2
+    # The acknowledgement first, as a reply to the command; then the posts are the answer.
+    assert s.methods() == ["sendMessage"] + ["sendMediaGroup", "sendDocument"] * 2
+    assert (s.calls[0].text, s.calls[0].reply_to) == (STARTED, 201)
     assert sent_pdfs(s) == ["a.pdf", "b.pdf"]
-    assert s.texts() == []  # the posts are the answer
+    assert s.texts() == [STARTED]
     posts = store.posts()
     assert [(p.file_name, p.source, p.completed) for p in posts] == [
         ("a.pdf", PostSource.CHECK, True),
@@ -677,17 +680,17 @@ def test_check_posts_every_new_file_oldest_first(tmp_path: Path, store: Store) -
         assert (seen.outcome, seen.post_id) == (SeenOutcome.POSTED, post.id)
     assert store.last_update_id() == 1
 
-    # A second /check: nothing new, one short answer to it.
+    # A second /check: nothing new, the acknowledgement and one short answer to it.
     s.handle(check_update(2))
-    assert len(s.calls) == 5
-    assert s.texts() == [NOTHING_NEW]
-    assert s.calls[-1].reply_to == 202
+    assert len(s.calls) == 7
+    assert s.texts() == [STARTED, STARTED, NOTHING_NEW]
+    assert [call.reply_to for call in s.calls[-2:]] == [202, 202]
     assert len(store.posts()) == 2
 
     # The same updates delivered again: nothing at all.
     listed = source.listed
     s.handle(first, check_update(2))
-    assert len(s.calls) == 5
+    assert len(s.calls) == 7
     assert source.listed == listed
 
 
@@ -698,7 +701,7 @@ def test_check_ignores_arguments(tmp_path: Path, store: Store) -> None:
     s.handle(check_update(1, "/check force"))
     assert sent_pdfs(s) == ["a.pdf"]
     s.handle(check_update(2, "/check force"))
-    assert s.texts() == [NOTHING_NEW]
+    assert s.texts() == [STARTED, STARTED, NOTHING_NEW]
     assert len(store.posts()) == 1
 
 
@@ -727,7 +730,7 @@ def test_check_failure_on_file_two_answers_and_resumes(tmp_path: Path, store: St
     s = Setup(tmp_path, store=store, source=source, renderer=renderer)
     s.handle(check_update(1))
     assert sent_pdfs(s) == ["a.pdf"]
-    assert s.texts() == ["⚠️ kita-service: render failed — render: pdftoppm failed"]
+    assert s.texts() == [STARTED, "⚠️ kita-service: render failed — render: pdftoppm failed"]
     assert s.calls[-1].reply_to == 201
     assert [p.file_name for p in store.posts()] == ["a.pdf"]
     assert store.seen_file(b) is None
@@ -737,7 +740,7 @@ def test_check_failure_on_file_two_answers_and_resumes(tmp_path: Path, store: St
     s.handle(check_update(2))
     assert sent_pdfs(s) == ["a.pdf", "b.pdf"]
     assert [p.file_name for p in store.posts()] == ["a.pdf", "b.pdf"]
-    assert len(s.texts()) == 1  # no "nothing new": a file was posted
+    assert s.texts()[2:] == [STARTED]  # no "nothing new": a file was posted
 
 
 def test_check_sees_an_ingested_file_as_sent(tmp_path: Path, store: Store) -> None:
@@ -748,7 +751,8 @@ def test_check_sees_an_ingested_file_as_sent(tmp_path: Path, store: Store) -> No
     calls = len(s.calls)
     s.handle(check_update(2))
     assert s.texts()[-1] == NOTHING_NEW
-    assert len(s.calls) == calls + 1
+    assert s.texts()[-2] == STARTED
+    assert len(s.calls) == calls + 2
     assert len(store.posts()) == 1
     seen = store.seen_file(uploaded)
     assert seen is not None
@@ -766,7 +770,7 @@ def test_check_is_not_the_weekly_check(tmp_path: Path, store: Store, with_file: 
     s.handle(check_update(1))
     assert store.weekly_check(week) is None
     assert not store.nothing_new_notice_sent(week)
-    assert s.texts() == ([] if with_file else [NOTHING_NEW])
+    assert s.texts() == ([STARTED] if with_file else [STARTED, NOTHING_NEW])
 
     # The scheduled check still runs at its slot, and does not post the file again.
     decision = s.service.reconcile_weekly_check()
@@ -774,9 +778,9 @@ def test_check_is_not_the_weekly_check(tmp_path: Path, store: Store, with_file: 
     assert store.check_completed(week)
     assert len(store.posts()) == (1 if with_file else 0)
     if with_file:
-        assert s.texts() == []  # something was posted this week: no notice
+        assert s.texts() == [STARTED]  # something was posted this week: no notice
     else:
-        assert s.texts() == [NOTHING_NEW, "Diese Woche keine neue PDF gefunden."]
+        assert s.texts() == [STARTED, NOTHING_NEW, "Diese Woche keine neue PDF gefunden."]
 
 
 def test_check_weekly_check_and_ingest_never_overlap(tmp_path: Path, store: Store) -> None:
@@ -810,6 +814,56 @@ def test_check_weekly_check_and_ingest_never_overlap(tmp_path: Path, store: Stor
         assert start.startswith("start ")
         assert end == "end " + start.removeprefix("start ")
     assert len(store.posts()) == 2
+
+
+def test_check_acknowledges_while_another_job_holds_the_lock(tmp_path: Path, store: Store) -> None:
+    source = ListingSource()
+    source.add("a.pdf", NOW - timedelta(days=1))
+    s = Setup(tmp_path, store=store, source=source)
+
+    async def go() -> None:
+        async with s.service.lock:  # an /ingest or the weekly check is running
+            task = asyncio.create_task(s.bot.handle(check_update(1)))
+            for _ in range(200):
+                if s.calls:
+                    break
+                await asyncio.sleep(0.01)
+            # The acknowledgement is out; the check itself waits for the lock.
+            assert [(c.method, c.text, c.reply_to) for c in s.calls] == [
+                ("sendMessage", STARTED, 201)
+            ]
+            assert source.listed == 0
+            assert not task.done()
+        await task
+
+    asyncio.run(go())
+    assert source.listed == 1
+    assert sent_pdfs(s) == ["a.pdf"]
+    assert s.texts() == [STARTED]
+
+
+def test_check_without_acknowledgement(tmp_path: Path, store: Store) -> None:
+    config = parse_config({"bot": {"ask_for_note": False, "check_started": ""}})
+    s = Setup(tmp_path, store=store, config=config)
+    s.handle(check_update(1))
+    assert s.texts() == [NOTHING_NEW]
+    assert s.methods() == ["sendMessage"]
+
+
+def test_check_runs_when_the_acknowledgement_fails(
+    tmp_path: Path, store: Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = FakeSource()
+    source.add("a.pdf", NOW - timedelta(days=1))
+    s = Setup(tmp_path, store=store, source=source)
+    s.telegram.fail_on = "sendMessage"
+    s.telegram.error = TelegramError("sendMessage", "Bad Gateway", 502)
+    s.handle(check_update(1))
+    assert "could not send the answer bot.check_started" in caplog.text
+    assert s.methods() == ["sendMediaGroup", "sendDocument"]
+    assert sent_pdfs(s) == ["a.pdf"]
+    assert [p.file_name for p in store.posts()] == ["a.pdf"]
+    assert store.last_update_id() == 1
 
 
 # --- the poll loop -------------------------------------------------------------------------------

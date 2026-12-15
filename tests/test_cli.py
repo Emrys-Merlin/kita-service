@@ -281,13 +281,14 @@ def test_check_config_invalid(workdir: Path, capsys: pytest.CaptureFixture[str])
     assert "render.dpii" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("key", ["check_nothing_new", "check_started"])
 @pytest.mark.parametrize("text", ["{{ note }}", "{% if %}"])
 def test_check_config_bad_bot_answer(
-    workdir: Path, capsys: pytest.CaptureFixture[str], text: str
+    workdir: Path, capsys: pytest.CaptureFixture[str], key: str, text: str
 ) -> None:
-    (workdir / "config.toml").write_text(f'[bot]\ncheck_nothing_new = "{text}"\n')
+    (workdir / "config.toml").write_text(f'[bot]\n{key} = "{text}"\n')
     assert main(["check-config"], {}) == 2
-    assert "bot.check_nothing_new" in capsys.readouterr().err
+    assert f"bot.{key}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
