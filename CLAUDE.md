@@ -44,6 +44,10 @@ the only source of the version. The bump comes from the PR's label — set at mo
 
 Never create `v*` tags or edit `version` by hand; `.github/workflows/release.yml` does it.
 
+The visibility of the image package on GHCR (private or public) is the maintainer's to handle.
+Don't raise it in PRs, issues or summaries, and don't suggest making it public. The docs keep
+their generic note on logging in to a private registry.
+
 ## Commands
 
 Everything goes through uv; do not use pip or ad-hoc venvs.
