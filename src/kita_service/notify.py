@@ -22,39 +22,15 @@ from kita_service.clock import Clock, IsoWeek
 from kita_service.config import Config
 from kita_service.errors import FailedStep, StepFailed
 from kita_service.pipeline import Echo, echo_text
+from kita_service.redaction import redact
 from kita_service.store import Store
-from kita_service.telegram import TelegramClient, redact
+from kita_service.telegram import TelegramClient
 from kita_service.templates import TEXT_LIMIT, TemplateRenderError, caption_length, time_values
 
 ERROR_LIMIT = 300
 """The error text in a message is cut to this many characters (with `…`)."""
-MASK = "***"
-
 logger = logging.getLogger(__name__)
 
-# Things that look like credentials, replaced by MASK. The bot token is also removed by value.
-_SECRETS = (
-    # A Telegram bot token: digits, a colon, a long run of letters, digits, '-', '_'.
-    (re.compile(r"(?<!\d)\d{5,}:[A-Za-z0-9_-]{30,}"), MASK),
-    # user:password@ in a URL.
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), rf"\1{MASK}@"),
-    # Authorization headers.
-    (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), rf"\1 {MASK}"),
-    # key = value, key: value, "key": "value" for credential-like keys (rclone's config and
-    # OAuth JSON: access_token, refresh_token, client_secret, password, pass, …).
-    (
-        re.compile(
-            r"""(?ix)
-            (["']?\b[a-z_]*(?:token|secret|password|passwd|pass|api_?key)\b["']?
-            \s*[:=]\s*["']?)
-            [^\s"',;}&]+
-            """
-        ),
-        rf"\1{MASK}",
-    ),
-    # Any other long run of letters and digits with both in it (an opaque token).
-    (re.compile(r"\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}\b"), MASK),
-)
 # Log timestamps (rclone prefixes its messages with one): they would make every error unique.
 _TIMESTAMP = re.compile(
     r"\b\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"
@@ -90,8 +66,6 @@ def error_text(error: BaseException | str, secrets: Sequence[str] = ()) -> str:
     characters. The same failure gives the same text, which is what de-duplication compares."""
     text = error if isinstance(error, str) else str(error) or type(error).__name__
     text = redact(text, secrets)
-    for pattern, replacement in _SECRETS:
-        text = pattern.sub(replacement, text)
     text = " ".join(_TIMESTAMP.sub(" ", text).split())
     if len(text) > ERROR_LIMIT:
         text = text[: ERROR_LIMIT - 1].rstrip() + "…"

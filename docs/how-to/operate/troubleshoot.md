@@ -18,6 +18,9 @@ Traceback (most recent call last):
   …
 ```
 
+Secrets in it (the bot token, passwords or tokens in rclone's output) are replaced by `***`,
+as in the chat message ([logging](../../reference/cli.md#logging)).
+
 `kita-service once` and `kita-service ingest` also print the error to stderr and exit with 1. `kita-service run` keeps
 running and tries the weekly check again later ([schedule](../../reference/configuration.md#schedule)).
 

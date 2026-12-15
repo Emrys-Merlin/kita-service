@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from kita_service.redaction import redact
 from kita_service.telegram.updates import Update, parse_update
 
 API_BASE = "https://api.telegram.org"
@@ -253,14 +254,6 @@ class BotApiClient:
         return redact(text, (self._token,))
 
 
-def redact(text: str, secrets: Sequence[str]) -> str:
-    """`text` with every occurrence of each non-empty secret replaced by `***`."""
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, "***")
-    return text
-
-
 def _caption(caption: str | None) -> dict[str, str]:
     return {"caption": caption} if caption else {}
 
@@ -315,5 +308,4 @@ __all__ = [
     "TelegramClient",
     "TelegramError",
     "quiet_http_loggers",
-    "redact",
 ]

@@ -37,6 +37,7 @@ from kita_service.message import render_message
 from kita_service.notify import Notifier, report_failure, run_succeeded
 from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_file
 from kita_service.post import PostError
+from kita_service.redaction import install_log_redaction, redact
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError
 from kita_service.schedule import next_slot
 from kita_service.service import Service, Task
@@ -51,7 +52,7 @@ from kita_service.source import (
 )
 from kita_service.stamp import Pages, StampError, color_hex
 from kita_service.store import Store, StoreError
-from kita_service.telegram import BotApiClient, TelegramClient, TelegramError, redact
+from kita_service.telegram import BotApiClient, TelegramClient, TelegramError
 from kita_service.templates import (
     EXAMPLE_EXT,
     EXAMPLE_FILE_NAME,
@@ -195,12 +196,15 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _setup_logging(environ: Mapping[str, str]) -> None:
+    """Log to stdout, with every record redacted like the error messages: the bot token (read
+    here, before the settings are validated) by value, anything credential-like by pattern."""
     logging.basicConfig(
         stream=sys.stdout,
         level=log_level(environ),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
+    install_log_redaction((environ.get("TELEGRAM_BOT_TOKEN", "").strip(),))
 
 
 def _once(

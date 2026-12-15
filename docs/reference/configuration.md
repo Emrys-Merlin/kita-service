@@ -146,7 +146,8 @@ own: `step`, the step that failed, and `error`, what went wrong. The default giv
   space), without log timestamps, cut to 300 characters with `…`. The bot token never appears;
   neither does anything that looks like a credential: other bot tokens, `user:password@` in a
   URL, `Bearer …`, values of keys such as `token`, `access_token`, `password` or `secret`, and
-  long runs of mixed letters and digits are replaced by `***`.
+  long runs of mixed letters and digits (except lowercase hex, such as a file's sha256) are
+  replaced by `***`. The [log](cli.md#logging) is redacted the same way.
 - **At most once.** An error message is sent at most once per ISO week for the same `step` and
   the same error text, until a run succeeds; a different error, or the same one in the next ISO
   week, is sent at once. The sent messages are recorded in the

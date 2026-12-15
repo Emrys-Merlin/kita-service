@@ -396,6 +396,16 @@ The exit code stays 0. The `Bot` line is `Bot: off (run reads no commands)` whil
 asking for a note` while [`bot.ask_for_note`](configuration.md#bot) is `false`. `Health endpoint` is `off` when
 `KITA_HEALTH_PORT` is `0`.
 
+## Logging
+
+Every command logs to stdout, at the level `KITA_LOG_LEVEL` sets
+([environment variables](configuration.md#environment-variables)). Every log line, including
+exception texts and tracebacks and the lines of third-party libraries, is redacted like the
+[error text](configuration.md#errors): the bot token and anything that looks like a credential
+become `***`. Unlike the error text, a log line is not joined, shortened or stripped of
+timestamps; only the secrets are replaced. The `STEP failed: ERROR` line on stderr is redacted
+the same way.
+
 ## Exit codes
 
 | Code | Meaning |

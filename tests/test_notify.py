@@ -264,7 +264,7 @@ def test_failing_store_is_only_logged(caplog: pytest.LogCaptureFixture) -> None:
     assert len([r for r in caplog.records if r.exc_info]) == 3
 
 
-def test_token_never_in_error_text(workdir: Path) -> None:
+def test_token_never_in_error_text(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     telegram = FakeTelegramClient()
     other_token = "987654:AAH" + "x" * 32
     error = (
@@ -280,7 +280,7 @@ def test_token_never_in_error_text(workdir: Path) -> None:
     )
     assert code == 1
     (text,) = errors_sent(telegram)
-    for secret in (
+    secrets = (
         TOKEN,
         "SECRET-token_value",
         other_token,
@@ -290,10 +290,19 @@ def test_token_never_in_error_text(workdir: Path) -> None:
         "eyJhbGciOi",
         "user:pw",
         "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
-    ):
+    )
+    for secret in secrets:
         assert secret not in text
     assert "Authorization: Bearer ***" in text
     assert "https://***@example.com/x" in text
+    # The log (stdout: the failure with its traceback) and stderr are redacted the same way.
+    out, err = capsys.readouterr()
+    assert "Traceback (most recent call last)" in out
+    assert "render failed" in out
+    for secret in secrets:
+        assert secret not in out
+        assert secret not in err
+    assert "Authorization: Bearer ***" in out
     with Store(workdir / "state.db") as s:
         (record,) = s.error_notifications()
         assert TOKEN not in record.error
