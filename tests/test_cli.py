@@ -177,12 +177,13 @@ def test_send_too_large_second_file(workdir: Path, capsys: pytest.CaptureFixture
     env = {**remote_env(workdir), **TELEGRAM_ENV}
     renderer = BigSecond(2)
     assert main(["once"], env, renderer, source, CLOCK, telegram) == 1
-    assert [c.files[-1].name for c in telegram.calls] == ["page-2.jpg", "a.pdf"]
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup", "sendDocument", "sendMessage"]
+    assert [c.files[-1].name for c in telegram.calls[:2]] == ["page-2.jpg", "a.pdf"]
     err = capsys.readouterr().err
     assert "cannot send the post: page-1.jpg is 6000x6000 px" in err
     renderer.big = False
     assert main(["once"], env, renderer, source, CLOCK, telegram) == 0
-    assert [c.files[-1].name for c in telegram.calls[2:]] == ["page-2.jpg", "b.pdf"]
+    assert [c.files[-1].name for c in telegram.calls[3:]] == ["page-2.jpg", "b.pdf"]
 
 
 def test_send_telegram_failure(capsys: pytest.CaptureFixture[str]) -> None:
@@ -191,9 +192,12 @@ def test_send_telegram_failure(capsys: pytest.CaptureFixture[str]) -> None:
     telegram.error = TelegramError("sendDocument", "Request Entity Too Large", 413)
     code = main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, FakeRenderer(3), None, CLOCK, telegram)
     assert code == 1
-    assert [c.method for c in telegram.calls] == ["sendMediaGroup"]
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup", "sendMessage"]
+    assert telegram.calls[1].text == (
+        "⚠️ kita-service: send failed — telegram sendDocument failed 413: Request Entity Too Large"
+    )
     err = capsys.readouterr().err
-    assert "telegram sendDocument failed 413: Request Entity Too Large" in err
+    assert "send failed: telegram sendDocument failed 413: Request Entity Too Large" in err
 
 
 def test_dry_run_writes_plan(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -583,8 +587,11 @@ def test_stamp_unreadable_page_fails_run(workdir: Path, capsys: pytest.CaptureFi
     renderer = FakeRenderer(1, image=b"not a jpeg")
     code = main(["once", "--pdf", "in.pdf"], TELEGRAM_ENV, renderer, None, CLOCK, telegram)
     assert code == 1
-    assert "stamp: cannot read page image" in capsys.readouterr().err
-    assert telegram.calls == []
+    assert "stamp failed: stamp: cannot read page image" in capsys.readouterr().err
+    (call,) = telegram.calls
+    assert call.method == "sendMessage"
+    assert call.text is not None
+    assert call.text.startswith("⚠️ kita-service: stamp failed — stamp: cannot read page image")
 
 
 def test_check_config_stamp_off(capsys: pytest.CaptureFixture[str]) -> None:

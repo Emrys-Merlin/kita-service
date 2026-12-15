@@ -59,8 +59,8 @@ class TelegramClient(Protocol):
         """Send a file as a document."""
         ...
 
-    def send_message(self, chat_id: str, text: str) -> int:
-        """Send a plain text message."""
+    def send_message(self, chat_id: str, text: str, reply_to: int | None = None) -> int:
+        """Send a plain text message; with `reply_to`, as an answer to that message id."""
         ...
 
 
@@ -115,8 +115,13 @@ class BotApiClient:
         files = {"document": (document.name, document.read_bytes(), "application/pdf")}
         return _message_id(self._call("sendDocument", data, files), "sendDocument")
 
-    def send_message(self, chat_id: str, text: str) -> int:
-        result = self._call("sendMessage", {"chat_id": chat_id, "text": text})
+    def send_message(self, chat_id: str, text: str, reply_to: int | None = None) -> int:
+        data = {"chat_id": chat_id, "text": text}
+        if reply_to is not None:
+            # Still sent if the message it answers was deleted in the meantime.
+            parameters = {"message_id": reply_to, "allow_sending_without_reply": True}
+            data["reply_parameters"] = json.dumps(parameters)
+        result = self._call("sendMessage", data)
         return _message_id(result, "sendMessage")
 
     def _call(
@@ -135,7 +140,15 @@ class BotApiClient:
         return _result(method, response)
 
     def _redact(self, text: str) -> str:
-        return text.replace(self._token, "***") if self._token else text
+        return redact(text, (self._token,))
+
+
+def redact(text: str, secrets: Sequence[str]) -> str:
+    """`text` with every occurrence of each non-empty secret replaced by `***`."""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "***")
+    return text
 
 
 def _caption(caption: str | None) -> dict[str, str]:
@@ -183,4 +196,5 @@ __all__ = [
     "TelegramClient",
     "TelegramError",
     "quiet_http_loggers",
+    "redact",
 ]

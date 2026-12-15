@@ -7,9 +7,13 @@ from kita_service.config import ConfigError, parse_config
 from kita_service.message import render_message
 from kita_service.templates import (
     CAPTION_LIMIT,
+    ERROR_ONLY,
+    ERROR_VARIABLES,
     MESSAGE_VARIABLES,
+    NOTICE_VARIABLES,
     STAMP_ONLY,
     STAMP_VARIABLES,
+    TIME_VARIABLES,
     VARIABLES,
     TemplateRenderError,
     caption_length,
@@ -17,6 +21,7 @@ from kita_service.templates import (
     compile_template,
     example_values,
     template_values,
+    time_values,
 )
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -34,8 +39,13 @@ def render(source: str, now: datetime | None = None, **kw: object) -> str:
 
 def test_values_table_matches() -> None:
     assert set(values(datetime(2026, 1, 1, tzinfo=UTC))) == MESSAGE_VARIABLES
-    assert set(VARIABLES) == MESSAGE_VARIABLES | STAMP_ONLY == STAMP_VARIABLES
+    assert set(VARIABLES) == STAMP_VARIABLES | ERROR_VARIABLES
+    assert STAMP_VARIABLES == MESSAGE_VARIABLES | STAMP_ONLY
     assert not MESSAGE_VARIABLES & STAMP_ONLY
+    assert ERROR_VARIABLES == TIME_VARIABLES | ERROR_ONLY
+    assert NOTICE_VARIABLES == TIME_VARIABLES
+    assert set(time_values(datetime(2026, 1, 1, tzinfo=UTC), BERLIN)) == TIME_VARIABLES
+    assert set(example_values(BERLIN)) == set(VARIABLES) - STAMP_ONLY
 
 
 def test_berlin_date_just_after_midnight_utc_offset() -> None:

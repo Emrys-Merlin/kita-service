@@ -16,12 +16,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from kita_service.errors import ConfigError
 from kita_service.stamp import Pages, Position, StampStyle, check_font, parse_color
 from kita_service.templates import (
+    ERROR_VARIABLES,
     EXAMPLE_PAGE,
     MESSAGE_VARIABLES,
+    NOTICE_VARIABLES,
     STAMP_VARIABLES,
     Template,
     TemplateRenderError,
     check_caption,
+    check_text,
     compile_template,
     example_values,
 )
@@ -39,6 +42,8 @@ DEFAULT_STAMP_COLOR = "#000000"
 DEFAULT_STAMP_BACKGROUND = "#ffffffcc"
 STAMP_FONT_SIZE_RANGE = (0.005, 0.5)
 STAMP_MARGIN_RANGE = (0.0, 0.25)
+DEFAULT_ERROR_TEMPLATE = "⚠️ kita-service: {{ step }} failed — {{ error }}"
+DEFAULT_NOTHING_NEW = "Diese Woche keine neue PDF gefunden."
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,28 @@ class StampConfig:
     style: StampStyle = field(default_factory=StampStyle)
 
 
+def _default_error_template() -> Template:
+    return compile_template(DEFAULT_ERROR_TEMPLATE, ERROR_VARIABLES, "errors.template")
+
+
+@dataclass(frozen=True)
+class ErrorsConfig:
+    """The error message sent to the chat when a step fails."""
+
+    template: Template = field(default_factory=_default_error_template)
+
+
+def _default_nothing_new() -> Template:
+    return compile_template(DEFAULT_NOTHING_NEW, NOTICE_VARIABLES, "notices.nothing_new")
+
+
+@dataclass(frozen=True)
+class NoticesConfig:
+    """Short notices to the chat that are not errors."""
+
+    nothing_new: Template = field(default_factory=_default_nothing_new)
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     """What a post contains besides the page images."""
@@ -99,6 +126,8 @@ class Config:
     message: MessageConfig = field(default_factory=MessageConfig)
     stamp: StampConfig = field(default_factory=StampConfig)
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
+    errors: ErrorsConfig = field(default_factory=ErrorsConfig)
+    notices: NoticesConfig = field(default_factory=NoticesConfig)
 
 
 @dataclass(frozen=True)
@@ -147,7 +176,9 @@ def load_config(path: Path) -> Config:
 def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate the parsed TOML `data`; missing keys take their defaults."""
     _reject_unknown(
-        data, {"timezone", "render", "source", "message", "stamp", "telegram"}, "config"
+        data,
+        {"timezone", "render", "source", "message", "stamp", "telegram", "errors", "notices"},
+        "config",
     )
     timezone = _timezone(data.get("timezone", DEFAULT_TIMEZONE))
     message = _message(_table(data.get("message"), "message"), timezone)
@@ -158,6 +189,26 @@ def parse_config(data: Mapping[str, Any]) -> Config:
         message=message,
         stamp=_stamp(_table(data.get("stamp"), "stamp"), timezone, message),
         telegram=_telegram(_table(data.get("telegram"), "telegram")),
+        errors=ErrorsConfig(
+            template=_text_template(
+                _table(data.get("errors"), "errors"),
+                "template",
+                DEFAULT_ERROR_TEMPLATE,
+                ERROR_VARIABLES,
+                "errors",
+                timezone,
+            )
+        ),
+        notices=NoticesConfig(
+            nothing_new=_text_template(
+                _table(data.get("notices"), "notices"),
+                "nothing_new",
+                DEFAULT_NOTHING_NEW,
+                NOTICE_VARIABLES,
+                "notices",
+                timezone,
+            )
+        ),
     )
 
 
@@ -214,6 +265,24 @@ def _message(table: Mapping[str, Any], timezone: ZoneInfo) -> MessageConfig:
     except TemplateRenderError as e:
         raise ConfigError(f"{e} (with example values)") from e
     return MessageConfig(template=template)
+
+
+def _text_template(
+    table: Mapping[str, Any],
+    key: str,
+    default: str,
+    allowed: frozenset[str],
+    where: str,
+    timezone: ZoneInfo,
+) -> Template:
+    """The template of a text message at `where.key`, checked with the example values."""
+    _reject_unknown(table, {key}, where)
+    template = compile_template(table.get(key, default), allowed, f"{where}.{key}")
+    try:
+        check_text(template.render(example_values(timezone)), template.where)
+    except TemplateRenderError as e:
+        raise ConfigError(f"{e} (with example values)") from e
+    return template
 
 
 def _stamp(table: Mapping[str, Any], timezone: ZoneInfo, message: MessageConfig) -> StampConfig:
@@ -385,7 +454,9 @@ def work_dir(environ: Mapping[str, str]) -> Path:
 __all__ = [
     "Config",
     "ConfigError",
+    "ErrorsConfig",
     "MessageConfig",
+    "NoticesConfig",
     "RcloneLocation",
     "RenderConfig",
     "SourceConfig",

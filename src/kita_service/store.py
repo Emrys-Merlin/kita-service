@@ -8,7 +8,9 @@ The store holds
   posts in one ISO week are normal), started and completed;
 - the **sent messages** of each post, one row per step (`album:1`, `document`, …), recorded right
   after Telegram confirmed it, so a post that failed halfway resumes with the next step;
-- the **weekly checks**: one row per ISO week, for the schedule and the "nothing new" notice.
+- the **weekly checks**: one row per ISO week, for the schedule and the "nothing new" notice;
+- the **error notifications**: every error message sent to the chat, so the same error is not
+  sent again in the same ISO week until a run succeeds.
 
 Every moment is stored as ISO 8601 text in UTC, so text order is time order. The schema is
 described in `docs/reference/state-database.md`; a test keeps the two in step.
@@ -98,6 +100,22 @@ class WeeklyCheck:
     notice_message_id: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class ErrorNotification:
+    """One error message sent to the chat."""
+
+    id: int
+    week: IsoWeek
+    step: str
+    error: str
+    """The error text as it went into the message: one line, shortened, secrets removed."""
+    sent_at: datetime
+    message_id: int
+    reply_to: int | None
+    resolved_at: datetime | None
+    """When a later run succeeded; from then on the same error is sent again."""
+
+
 # Migration i brings the schema from user_version i to i + 1. Only ever append.
 _MIGRATIONS: tuple[str, ...] = (
     """
@@ -141,6 +159,21 @@ _MIGRATIONS: tuple[str, ...] = (
         notice_message_id INTEGER,
         PRIMARY KEY (iso_year, iso_week)
     );
+    """,
+    """
+    CREATE TABLE error_notifications (
+        id          INTEGER PRIMARY KEY,
+        iso_year    INTEGER NOT NULL,
+        iso_week    INTEGER NOT NULL,
+        step        TEXT NOT NULL,
+        error       TEXT NOT NULL,
+        sent_at     TEXT NOT NULL,
+        message_id  INTEGER NOT NULL,
+        reply_to    INTEGER,
+        resolved_at TEXT
+    );
+    CREATE INDEX error_notifications_key
+        ON error_notifications (iso_year, iso_week, step, error);
     """,
 )
 
@@ -413,6 +446,69 @@ class Store:
             (week.year, week.week, *values.values()),
         )
 
+    # Error notifications
+
+    def error_notified(self, week: IsoWeek, step: str, error: str) -> bool:
+        """Whether this error of `step` was sent in `week` and no run has succeeded since."""
+        row = self._conn.execute(
+            "SELECT 1 FROM error_notifications WHERE iso_year = ? AND iso_week = ?"
+            " AND step = ? AND error = ? AND resolved_at IS NULL",
+            (week.year, week.week, step, error),
+        ).fetchone()
+        return row is not None
+
+    def record_error_notification(
+        self,
+        week: IsoWeek,
+        step: str,
+        error: str,
+        at: datetime,
+        message_id: int,
+        reply_to: int | None = None,
+    ) -> ErrorNotification:
+        """Record an error message sent to the chat (call right after Telegram confirmed it)."""
+        cursor = self._conn.execute(
+            "INSERT INTO error_notifications"
+            " (iso_year, iso_week, step, error, sent_at, message_id, reply_to)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (week.year, week.week, step, error, _utc(at), message_id, reply_to),
+        )
+        assert cursor.lastrowid is not None
+        (notification,) = self._error_notifications("WHERE id = ?", (cursor.lastrowid,))
+        return notification
+
+    def resolve_error_notifications(self, at: datetime) -> int:
+        """A run succeeded: errors sent before may be sent again. The number of records closed."""
+        cursor = self._conn.execute(
+            "UPDATE error_notifications SET resolved_at = ? WHERE resolved_at IS NULL",
+            (_utc(at),),
+        )
+        return cursor.rowcount
+
+    def error_notifications(self) -> list[ErrorNotification]:
+        """Every recorded error message, oldest first."""
+        return self._error_notifications("", ())
+
+    def _error_notifications(self, where: str, params: tuple) -> list[ErrorNotification]:
+        rows = self._conn.execute(
+            "SELECT id, iso_year, iso_week, step, error, sent_at, message_id, reply_to,"
+            f" resolved_at FROM error_notifications {where} ORDER BY id",
+            params,
+        ).fetchall()
+        return [
+            ErrorNotification(
+                row_id,
+                IsoWeek(year, week),
+                step,
+                error,
+                datetime.fromisoformat(sent_at),
+                message_id,
+                reply_to,
+                _moment(resolved),
+            )
+            for row_id, year, week, step, error, sent_at, message_id, reply_to, resolved in rows
+        ]
+
 
 _SEEN_COLUMNS = "path, size, mod_time, first_seen_at, sha256, outcome, post_id"
 _POST_COLUMNS = (
@@ -449,6 +545,7 @@ def _post(row: tuple) -> Post:
 
 __all__ = [
     "SCHEMA_VERSION",
+    "ErrorNotification",
     "Post",
     "PostSource",
     "SeenFile",

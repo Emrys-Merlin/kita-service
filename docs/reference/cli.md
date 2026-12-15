@@ -50,7 +50,8 @@ candidate, oldest first, it looks the file up in the [state database](state-data
 `YYYY-MM-DD HH:MM TZ`; with `--dry-run` the lines start with `Dry run: ` and read `would skip`
 instead of `skipped`, and nothing is recorded. A file replaced in place (same path, other size or modification time) counts as new; if its content
 was posted before, it is then skipped as already sent. If no candidate was posted, the command
-prints `nothing new` and exits with 0, also when no file matches the selection at all.
+prints `nothing new` and exits with 0, also when no file matches the selection at all. It sends
+no ["nothing new" notice](configuration.md#notices); only the scheduled weekly check does.
 
 Each fetched file is copied into `KITA_WORK_DIR`, and the command prints
 
@@ -120,6 +121,28 @@ prints
 ```text
 PATH: resuming the post started on DATE, K of N step(s) already sent
 ```
+
+#### Failures
+
+When a step fails, the command logs the error with its traceback (to stdout), sends one
+[error message](configuration.md#errors) to `TELEGRAM_CHAT_ID`, prints
+
+```text
+kita-service: STEP failed: ERROR
+```
+
+to stderr and exits with 1. `STEP` is `fetch`, `render`, `stamp`, `message` or `send`
+([what they mean](../how-to/operate/troubleshoot.md)). The same error of the same step is sent
+at most once per ISO week; a later run that fails the same way prints
+
+```text
+error message not sent: the same error was sent in 2026-W51 already
+```
+
+A run that succeeds (exit code 0) clears this, so the same error is sent again if it comes back.
+If the error message itself cannot be sent, that is logged and the exit code is still 1. With
+`--dry-run` nothing is sent; the message is printed instead, indented, under
+`Dry run: would send the error message:`.
 
 #### The plan (`--dry-run`)
 
@@ -196,7 +219,7 @@ pCloud and post it) with [#11](https://github.com/Emrys-Merlin/kita-service/issu
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed, the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. |
 | 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (without `--pdf`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), or a `--pdf` file that does not exist. |
 
 ## Bot commands

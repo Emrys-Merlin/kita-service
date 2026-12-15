@@ -1,0 +1,116 @@
+# Troubleshoot
+
+**How-to guide** — steps for one task you already know you want to do.
+
+kita-service tells you in its Telegram chat when something goes wrong. This page says what each
+message means and what to do about it.
+
+## Find the details
+
+The chat message is short on purpose. The full error, with its traceback, is in the log:
+kita-service logs to stdout, so look wherever your service manager keeps it (for a systemd or
+Quadlet unit, for example, `journalctl -u <unit>`). Search for `failed:` near the time of the
+message:
+
+```text
+2026-12-14 18:00:02,113 ERROR kita_service.notify: fetch failed: list: rclone failed with exit code 3: directory not found
+Traceback (most recent call last):
+  …
+```
+
+`kita-service once` also prints the error to stderr and exits with 1.
+
+You get the same error at most once per ISO week; the failure keeps being logged on every
+attempt. After a run that succeeds, the same error is reported again if it comes back
+([details](../../reference/configuration.md#errors)).
+
+## "Diese Woche keine neue PDF gefunden." is not an error
+
+This notice ([`notices.nothing_new`](../../reference/configuration.md#notices)) means the
+weekly check worked and found no new PDF, and nothing was posted in this ISO week, also not with
+`/ingest`. Nothing is broken. If a PDF should have been found:
+
+1. Check that it is in the base folder itself, not in a subfolder
+   ([file selection](../../reference/configuration.md#file-selection)).
+2. Check that its name matches `source.pattern` and that it was modified within
+   `source.max_age_days`.
+3. Check whether it was posted before: a file whose content was already posted, under any name,
+   is skipped. `kita-service once --dry-run` lists every candidate and why it is skipped.
+
+To post it anyway, use `kita-service once --pdf FILE` or `--force`
+([CLI reference](../../reference/cli.md#once)).
+
+## Error messages by step
+
+An error message reads `⚠️ kita-service: STEP failed — ERROR` (with the default
+[`errors.template`](../../reference/configuration.md#errors)). Find `STEP` below.
+
+### `fetch`
+
+Listing the remote folder, copying a PDF from it or reading the state database failed.
+
+- `rclone not found`: the `rclone` binary is missing. The container image has it; outside the
+  image, install it.
+- `rclone failed with exit code N: …`: rclone's own message follows. Common causes: the remote
+  name in `KITA_RCLONE_REMOTE` or the folder in `KITA_RCLONE_PATH` is wrong (`directory not
+  found`), the network is down, or the cloud storage login has expired. Run the same command by
+  hand to see more, for example `rclone lsjson --files-only REMOTE:PATH`, with the same
+  `RCLONE_CONFIG`. If the login expired, reconnect the remote with `rclone config reconnect
+  REMOTE:` and make sure the rclone config file is writable: rclone saves the refreshed token
+  there.
+- `database is locked` or another SQLite error: another process holds the state database. Make
+  sure only one kita-service uses the file.
+
+Nothing was posted for the failing file; the next attempt starts over.
+
+### `render`
+
+Turning the PDF's pages into images failed.
+
+- `pdftoppm not found`: install poppler-utils (the container image has it).
+- `pdftoppm failed …` or `produced no pages`: the PDF is damaged or not a PDF. Open it on a
+  computer; if it is broken there too, replace it in the folder (a file replaced in place counts
+  as new).
+- A disk error (`No space left on device`): free space where `KITA_WORK_DIR` points.
+
+### `stamp`
+
+Drawing the [stamp](../../reference/configuration.md#stamp) onto the page images failed, for
+example `stamp: cannot read page image …`. Usually the rendered page is damaged; try the PDF with
+`kita-service once --dry-run --pdf FILE`. Switch the stamp off (`stamp.enabled = false`) to post
+without it.
+
+### `message`
+
+The post's text could not be rendered from
+[`message.template`](../../reference/configuration.md#message), for example
+`message.template: the text is 1100 characters long` or `message.template: rendering failed: …`.
+The template passed its checks with the example values but fails for this file (a long file
+name, a branch of an `{% if %}` the examples do not take). Fix the template, check it with
+`kita-service check-config`, and preview the real text with `kita-service once --dry-run`.
+
+### `send`
+
+The post could not be sent to Telegram, or could not be recorded.
+
+- `cannot send the post: …`: a page or the PDF breaks one of
+  [Telegram's limits](../../reference/configuration.md#telegram-calls); nothing of this post was
+  sent. Lower `render.dpi`, or turn `telegram.send_pdf` off for a PDF over 50 MB.
+- `telegram METHOD failed 429: Too Many Requests (retry after N s)`: Telegram's rate limit; the
+  next attempt goes through.
+- `telegram METHOD failed 401` or `404`: the bot token is wrong or the bot was deleted; check
+  `TELEGRAM_BOT_TOKEN`.
+- `telegram METHOD failed 400: Bad Request: chat not found` or `403`: the chat is wrong or the
+  bot cannot write to it; check `TELEGRAM_CHAT_ID` and send the bot a message first.
+- `request failed: …`: no connection to Telegram.
+
+Messages sent before the failure stay sent; the next attempt sends only the missing ones
+([resume](../../reference/cli.md#sending)).
+
+## No message at all
+
+If Telegram itself is the problem (no network, wrong token or chat), the error message cannot
+reach you either: it is only logged (`could not send the error message`). A state database that
+cannot be opened at all (`state database …`, `database schema version N is newer than
+supported`) is not sent either, because kita-service cannot tell whether it reported it before;
+it is only printed (exit code 1). Check the log when an expected post does not arrive.

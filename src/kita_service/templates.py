@@ -3,8 +3,10 @@
 Every template is compiled when the config loads. `compile_template` rejects a syntax error and
 any variable outside the template's allowed set, so a typo fails at startup, not on Monday. Each
 template draws its allowed set from the one table `VARIABLES`: the message gets the shared ones
-(`MESSAGE_VARIABLES`); the stamp also gets `page` and `caption` (`STAMP_VARIABLES`). The table is
-documented in `docs/reference/templates.md`.
+(`MESSAGE_VARIABLES`: the time variables and the file's); the stamp also gets `page` and `caption`
+(`STAMP_VARIABLES`); the error message gets the time variables, `step` and `error`
+(`ERROR_VARIABLES`); the "nothing new" notice only the time variables (`NOTICE_VARIABLES`). The
+table is documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
@@ -20,6 +22,8 @@ from kita_service.errors import ConfigError
 
 # Telegram's caption limit (after entity parsing; kita-service sends plain text).
 CAPTION_LIMIT = 1024
+# Telegram's limit for the text of a message (`sendMessage`).
+TEXT_LIMIT = 4096
 
 # name -> what it holds. Every template draws its allowed set from here.
 VARIABLES: Mapping[str, str] = {
@@ -35,6 +39,8 @@ VARIABLES: Mapping[str, str] = {
     "note": "short text given with /ingest or --note; empty if none",
     "page": "number of the page being stamped (int); stamp only",
     "caption": "the post's message, rendered from message.template; stamp only",
+    "step": "the step that failed: fetch, render, stamp, message or send; errors only",
+    "error": "the error, one line, shortened, secrets removed; errors only",
 }
 
 # Realistic values for previews and the load-time length check. The fixed moment has a
@@ -44,10 +50,19 @@ EXAMPLE_FILE_NAME = "Wochenplan KW51"
 EXAMPLE_PAGES = 4
 EXAMPLE_NOTE = "Sommerfest"
 EXAMPLE_PAGE = 1
+EXAMPLE_STEP = "fetch"
+EXAMPLE_ERROR = "list: rclone failed with exit code 3: directory not found"
 
+TIME_VARIABLES: frozenset[str] = frozenset(
+    {"date", "now", "iso_week", "iso_year", "year", "month", "day"}
+)
+FILE_VARIABLES: frozenset[str] = frozenset({"file_name", "pages", "note"})
 STAMP_ONLY: frozenset[str] = frozenset({"page", "caption"})
-MESSAGE_VARIABLES: frozenset[str] = frozenset(VARIABLES) - STAMP_ONLY
-STAMP_VARIABLES: frozenset[str] = frozenset(VARIABLES)
+ERROR_ONLY: frozenset[str] = frozenset({"step", "error"})
+MESSAGE_VARIABLES: frozenset[str] = TIME_VARIABLES | FILE_VARIABLES
+STAMP_VARIABLES: frozenset[str] = MESSAGE_VARIABLES | STAMP_ONLY
+ERROR_VARIABLES: frozenset[str] = TIME_VARIABLES | ERROR_ONLY
+NOTICE_VARIABLES: frozenset[str] = TIME_VARIABLES
 
 
 class TemplateRenderError(Exception):
@@ -98,10 +113,8 @@ def compile_template(source: object, allowed: Set[str], where: str) -> Template:
     return Template(source, where, frozenset(allowed), _ENV.from_string(ast))
 
 
-def template_values(
-    now: datetime, timezone: ZoneInfo, *, file_name: str, pages: int, note: str = ""
-) -> dict[str, object]:
-    """The shared variables for `now` (shown in `timezone`) and one PDF."""
+def time_values(now: datetime, timezone: ZoneInfo) -> dict[str, object]:
+    """The time variables for `now`, shown in `timezone`."""
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError(f"naive datetime not allowed: {now!r}")
     local = now.astimezone(timezone)
@@ -114,18 +127,26 @@ def template_values(
         "year": local.year,
         "month": f"{local.month:02d}",
         "day": f"{local.day:02d}",
-        "file_name": file_name,
-        "pages": pages,
-        "note": note,
     }
 
 
+def template_values(
+    now: datetime, timezone: ZoneInfo, *, file_name: str, pages: int, note: str = ""
+) -> dict[str, object]:
+    """The shared variables for `now` (shown in `timezone`) and one PDF."""
+    return time_values(now, timezone) | {"file_name": file_name, "pages": pages, "note": note}
+
+
 def example_values(timezone: ZoneInfo, now: datetime | None = None) -> dict[str, object]:
-    """Realistic values for previews and load checks: `now` (or a fixed date) plus examples."""
+    """Realistic values for previews and load checks: `now` (or a fixed date) plus examples.
+
+    Holds every variable but the stamp's `page` and `caption`; each template takes its own.
+    """
     moment = now or datetime(*EXAMPLE_MOMENT, tzinfo=timezone)
-    return template_values(
+    values = template_values(
         moment, timezone, file_name=EXAMPLE_FILE_NAME, pages=EXAMPLE_PAGES, note=EXAMPLE_NOTE
     )
+    return values | {"step": EXAMPLE_STEP, "error": EXAMPLE_ERROR}
 
 
 def caption_length(text: str) -> int:
@@ -144,26 +165,47 @@ def check_caption(text: str, where: str) -> str:
     return text
 
 
+def check_text(text: str, where: str) -> str:
+    """`text` if it fits a Telegram text message, else `TemplateRenderError`."""
+    length = caption_length(text)
+    if length > TEXT_LIMIT:
+        raise TemplateRenderError(
+            f"{where}: the text is {length} characters long; "
+            f"a Telegram message allows at most {TEXT_LIMIT}"
+        )
+    return text
+
+
 def _describe(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
 
 __all__ = [
     "CAPTION_LIMIT",
+    "ERROR_ONLY",
+    "ERROR_VARIABLES",
+    "EXAMPLE_ERROR",
     "EXAMPLE_FILE_NAME",
     "EXAMPLE_MOMENT",
     "EXAMPLE_NOTE",
     "EXAMPLE_PAGE",
     "EXAMPLE_PAGES",
+    "EXAMPLE_STEP",
+    "FILE_VARIABLES",
     "MESSAGE_VARIABLES",
+    "NOTICE_VARIABLES",
     "STAMP_ONLY",
     "STAMP_VARIABLES",
+    "TEXT_LIMIT",
+    "TIME_VARIABLES",
     "VARIABLES",
     "Template",
     "TemplateRenderError",
     "caption_length",
     "check_caption",
+    "check_text",
     "compile_template",
     "example_values",
     "template_values",
+    "time_values",
 ]

@@ -3,18 +3,19 @@
 **Reference** — exact facts to look up.
 
 Texts that kita-service writes are templates in the [config file](configuration.md#config-file),
-so they can change without a release. So far there is one:
+so they can change without a release:
 
 | Key | Text | Variables |
 |---|---|---|
-| [`message.template`](configuration.md#message) | The post's text: the caption of the first page image. | the [shared variables](#variables) |
+| [`message.template`](configuration.md#message) | The post's text: the caption of the first page image. | the [shared variables](#variables): time and file |
 | [`stamp.text`](configuration.md#stamp) | The text drawn onto the page images. | the shared variables, `page` and `caption` |
+| [`errors.template`](configuration.md#errors) | The message sent to the chat when a step fails. | the [time variables](#variables), `step` and `error` |
+| [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
 
-The error message and the "no new PDF this week" notice
-([#7](https://github.com/Emrys-Merlin/kita-service/issues/7)) and the file name an ingested PDF
-is stored under ([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)) arrive with their
-issues. Each template allows its own set of variables, drawn from the one table
-[below](#variables): the stamp also gets `page` and `caption`, which the message does not.
+The file name an ingested PDF is stored under
+([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)) arrives with its issue. Each
+template allows its own set of variables, drawn from the one table [below](#variables); a
+variable outside a template's set is a configuration error.
 
 ## Syntax
 
@@ -53,11 +54,13 @@ a configuration error (exit code 2) that names the key, for example `message.tem
 - the template has a syntax error (`{{ date `; the message names the line),
 - it uses a variable that this template does not allow (a typo such as `{{ datum }}`), or
 - rendering it with the [example values](#variables) fails, or gives a text longer than the
-  template allows.
+  template allows: 1024 characters for `message.template`, 4096 for `errors.template` and
+  `notices.nothing_new`.
 
 A template that passes these checks can still fail on real values (a long file name, a branch of
 an `{% if %}` the example values do not take). Then the run fails with an error naming the key
-(exit code 1) before anything is sent.
+(exit code 1) before anything is sent. `errors.template` is the exception: if it fails, the
+error goes out in a [fixed text](configuration.md#errors) instead.
 
 ## Variables
 
@@ -65,6 +68,8 @@ All values are computed for the current time in the config's
 [`timezone`](configuration.md#config-file). The *Example* column holds the example values: the
 load-time check renders with all of them (14 December 2026, 18:00); the `check-config` preview
 uses the current time instead and the examples for `file_name`, `pages` and `note`.
+
+The **time variables**, in every template:
 
 | Variable | Type | Meaning | Example |
 |---|---|---|---|
@@ -75,6 +80,12 @@ uses the current time instead and the examples for `file_name`, `pages` and `not
 | `year` | number | The calendar year. | `2026` |
 | `month` | text | The month, two digits (`07`). | `12` |
 | `day` | text | The day of the month, two digits (`07`). | `14` |
+
+The **file variables**, in the message and the stamp. Together with the time variables they are
+the *shared variables*:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
 | `file_name` | text | The PDF's file name without the extension. Tells several posts in one week apart. | `Wochenplan KW51` |
 | `pages` | number | The PDF's page count. | `4` |
 | `note` | text | A short text the operator gives with the PDF: `/ingest <text>` ([#12](https://github.com/Emrys-Merlin/kita-service/issues/12)) or `kita-service ingest --note TEXT` ([#11](https://github.com/Emrys-Merlin/kita-service/issues/11)). Empty when none is given, and for now always empty, also for files the folder check finds ([#18](https://github.com/Emrys-Merlin/kita-service/issues/18)). Test it with `{% if note %}`. | `Sommerfest` |
@@ -85,6 +96,13 @@ The stamp's text gets two more:
 |---|---|---|---|
 | `page` | number | The number of the page being stamped, from 1. | `1` |
 | `caption` | text | The post's message, rendered from `message.template` for the same file and time, note included. Not available in `message.template` itself. | `KW 51/2026 Sommerfest` |
+
+The error message gets two of its own:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `step` | text | The step that failed: `fetch`, `render`, `stamp`, `message` or `send` ([what they mean](../how-to/operate/troubleshoot.md)). | `fetch` |
+| `error` | text | What went wrong: one line, at most 300 characters, secrets replaced by `***` ([details](configuration.md#errors)). | `list: rclone failed with exit code 3: directory not found` |
 
 `iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
 `now.isocalendar().week`, `now.month` or `now.day`.

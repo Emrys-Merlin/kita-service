@@ -50,3 +50,16 @@ background = "#ffffffcc"
 [telegram]
 # Send the original PDF as a document after the page images.
 send_pdf = true
+
+[errors]
+# The message sent to the chat when a step fails (fetch, render, stamp, message, send). A
+# Jinja2 template with `step`, `error` (one line, shortened, secrets removed) and the time
+# variables. The same error of the same step is sent at most once per ISO week until a run
+# succeeds. An empty text sends no error messages at all (they are still logged).
+template = "⚠️ kita-service: {{ step }} failed — {{ error }}"
+
+[notices]
+# Sent once in an ISO week whose weekly check found no new PDF, if nothing at all (also no
+# /ingest) was posted that week. Not an error. A Jinja2 template with the time variables
+# (`date`, `iso_week`, `iso_year`, …). An empty text sends no notice.
+nothing_new = "Diese Woche keine neue PDF gefunden."

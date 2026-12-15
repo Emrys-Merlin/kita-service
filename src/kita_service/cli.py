@@ -22,7 +22,9 @@ from kita_service.config import (
     telegram_settings,
     work_dir,
 )
+from kita_service.errors import StepFailed
 from kita_service.message import render_message
+from kita_service.notify import Notifier, report_failure, run_succeeded
 from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_file
 from kita_service.post import PostError
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError
@@ -36,7 +38,7 @@ from kita_service.source import (
 )
 from kita_service.stamp import Pages, StampError, color_hex
 from kita_service.store import Store, StoreError
-from kita_service.telegram import BotApiClient, TelegramClient, TelegramError
+from kita_service.telegram import BotApiClient, TelegramClient, TelegramError, redact
 from kita_service.templates import (
     EXAMPLE_FILE_NAME,
     EXAMPLE_NOTE,
@@ -166,13 +168,23 @@ def _once(
     try:
         chat_id = settings.chat_id if settings else ""
         pipeline = Pipeline(config, store, renderer, clock, client, chat_id)
-        if pdf is not None:
-            post_file(pipeline, FoundFile(pdf, sha256_file(pdf)), out, force=force)
-            return 0
-        assert source is not None
-        result = check(pipeline, source, work_dir(environ), out, force=force)
-        if not result.posted:
-            print(f"{pipeline.prefix}nothing new")
+        secrets = (settings.token,) if settings else ()
+        notifier = Notifier(config, store, clock, client, chat_id, secrets)
+        try:
+            if pdf is not None:
+                post_file(pipeline, FoundFile(pdf, sha256_file(pdf)), out, force=force)
+            else:
+                assert source is not None
+                result = check(pipeline, source, work_dir(environ), out, force=force)
+                if not result.posted:
+                    # Not an error, and no notice either: only the weekly check sends one.
+                    print(f"{pipeline.prefix}nothing new")
+        except StepFailed as failure:
+            report_failure(notifier, failure)
+            reason = redact(str(failure), secrets)
+            print(f"kita-service: {failure.step} failed: {reason}", file=sys.stderr)
+            return 1
+        run_succeeded(notifier)
     finally:
         store.close()
         if isinstance(client, BotApiClient):

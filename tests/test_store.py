@@ -8,6 +8,7 @@ import pytest
 from kita_service.clock import IsoWeek
 from kita_service.source import RemoteFile
 from kita_service.store import (
+    _MIGRATIONS,
     SCHEMA_VERSION,
     PostSource,
     SeenOutcome,
@@ -34,7 +35,13 @@ def test_migrates_empty_db(tmp_path: Path) -> None:
     with Store(db) as store:
         assert store.schema_version == SCHEMA_VERSION
     conn = sqlite3.connect(db)
-    assert tables(conn) == ["messages", "posts", "seen_files", "weekly_checks"]
+    assert tables(conn) == [
+        "error_notifications",
+        "messages",
+        "posts",
+        "seen_files",
+        "weekly_checks",
+    ]
     conn.close()
 
 
@@ -47,6 +54,23 @@ def test_migrations_idempotent(tmp_path: Path) -> None:
     with Store(db) as store:
         assert store.schema_version == SCHEMA_VERSION
         assert len(store.posts()) == 1
+
+
+def test_migrates_version_1(tmp_path: Path) -> None:
+    """A database written by schema version 1 (before error notifications) keeps its rows."""
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db, autocommit=True)
+    conn.executescript(f"BEGIN; {_MIGRATIONS[0]}; PRAGMA user_version = 1; COMMIT;")
+    conn.execute(
+        "INSERT INTO posts (sha256, file_name, source, iso_year, iso_week, started_at)"
+        " VALUES (?, 'a.pdf', 'check', 2026, 51, ?)",
+        (SHA, T0.isoformat()),
+    )
+    conn.close()
+    with Store(db) as store:
+        assert store.schema_version == SCHEMA_VERSION == 2
+        assert [post.file_name for post in store.posts()] == ["a.pdf"]
+        assert store.error_notifications() == []
 
 
 def test_newer_schema_refused(tmp_path: Path) -> None:
@@ -219,3 +243,26 @@ def test_timestamps_stored_in_utc() -> None:
         )
         assert post.started_at.utcoffset() == timedelta(0)
         assert post.started_at == berlin
+
+
+def test_error_notifications() -> None:
+    with Store(":memory:") as store:
+        assert not store.error_notified(WEEK, "fetch", "boom")
+        first = store.record_error_notification(WEEK, "fetch", "boom", T0, 7)
+        assert (first.week, first.step, first.error, first.message_id) == (WEEK, "fetch", "boom", 7)
+        assert first.reply_to is None
+        assert first.resolved_at is None
+        assert store.error_notified(WEEK, "fetch", "boom")
+        assert not store.error_notified(WEEK, "render", "boom")
+        assert not store.error_notified(WEEK, "fetch", "other")
+        assert not store.error_notified(IsoWeek(2026, 52), "fetch", "boom")
+        reply = store.record_error_notification(WEEK, "send", "x", T0, 8, reply_to=3)
+        assert reply.reply_to == 3
+        later = T0 + timedelta(hours=1)
+        assert store.resolve_error_notifications(later) == 2
+        assert store.resolve_error_notifications(later) == 0
+        assert not store.error_notified(WEEK, "fetch", "boom")
+        assert [n.resolved_at for n in store.error_notifications()] == [later, later]
+        store.record_error_notification(WEEK, "fetch", "boom", later, 9)
+        assert store.error_notified(WEEK, "fetch", "boom")
+        assert [n.message_id for n in store.error_notifications()] == [7, 8, 9]

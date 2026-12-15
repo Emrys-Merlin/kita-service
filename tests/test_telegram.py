@@ -123,6 +123,20 @@ def test_send_message() -> None:
     }
 
 
+def test_send_message_reply_to() -> None:
+    requests: list[httpx.Request] = []
+    client = client_with(lambda _: ok({"message_id": 4}), requests)
+    assert client.send_message(CHAT, "Fehler", reply_to=17) == 4
+    fields = dict(httpx.QueryParams(requests[0].content.decode()))
+    assert json.loads(fields["reply_parameters"]) == {
+        "message_id": 17,
+        "allow_sending_without_reply": True,
+    }
+    fake = FakeTelegramClient()
+    fake.send_message(CHAT, "Fehler", reply_to=17)
+    assert fake.calls[0].reply_to == 17
+
+
 def test_error_parsing(pages: list[Path]) -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(
