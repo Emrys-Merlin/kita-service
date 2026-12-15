@@ -9,7 +9,8 @@ kita-service runs as one rootless podman container, defined by the
 [`deploy/quadlet/`](https://github.com/Emrys-Merlin/kita-service/tree/main/deploy/quadlet). They
 are written for rootless podman ≥ 5.0 (`Notify=healthy` needs it), installed in
 `~/.config/containers/systemd/` of the user that runs the container. Installing them is part of
-[First deployment](../tutorials/first-deployment.md).
+[First deployment](../tutorials/first-deployment.md). An optional daily backup adds a second,
+one-shot container and a systemd timer ([Back up and restore](../how-to/operate/backup.md)).
 
 ## Host layout
 
@@ -21,7 +22,9 @@ adjust their paths.
 |---|---|
 | User running kita-service | any user, with lingering enabled (`loginctl enable-linger`); commands need a login session (SSH or `machinectl shell USER@`; `sudo -u` and `su` give no `systemctl --user`) |
 | Clone of this repo | `~/kita-service-src/` — source of the unit files and `config.example.toml` |
-| Quadlet units | `~/.config/containers/systemd/` (`kita-service.container`, `kita-service-data.volume`) |
+| Quadlet units | `~/.config/containers/systemd/` (`kita-service.container`, `kita-service-data.volume`; with the backup also `kita-service-backup.container`) |
+| Backup timer (optional) | `~/.config/systemd/user/kita-service-backup.timer` |
+| Backups (optional) | `~/kita-service/backups/`, mode `700` — one folder per backup, see [`backup`](cli.md#backup) |
 | Env file | `~/kita-service/kita-service.env`, mode `600` — see [`kita-service.env.example`](#kita-serviceenvexample) |
 | Config file | `~/kita-service/config/config.toml`; mounted at `/config` |
 | Named volume | `kita-service-data` under `~/.local/share/containers/storage/volumes/` — see [Volumes and mounts](#volumes-and-mounts) |
@@ -35,6 +38,8 @@ adjust their paths.
 |---|---|---|
 | `kita-service.container` | the container `kita-service` | `kita-service.service` |
 | `kita-service-data.volume` | the named volume `kita-service-data` | `kita-service-data-volume.service` |
+| `kita-service-backup.container` | the one-shot backup container `kita-service-backup` (optional) | `kita-service-backup.service` |
+| `kita-service-backup.timer` | a plain systemd timer, not a Quadlet unit; starts the backup daily (optional) | `kita-service-backup.timer` |
 | `kita-service.env.example` | template of the env file `~/kita-service/kita-service.env`; not a unit | — |
 
 `kita-service.service` has `WantedBy=default.target`, so it starts with the user's systemd
@@ -99,12 +104,63 @@ The service runs `podman volume create --ignore kita-service-data`, so a volume 
 before (as in [First deployment](../tutorials/first-deployment.md#2-connect-pcloud)) is used as
 it is.
 
+### `kita-service-backup.container`
+
+```ini
+--8<-- "deploy/quadlet/kita-service-backup.container"
+```
+
+| Setting | Value |
+|---|---|
+| `Description` | `kita-service backup (state database and rclone.conf)` |
+| `ContainerName` | `kita-service-backup` |
+| `Image` | `ghcr.io/emrys-merlin/kita-service:0` — the same image and tag as `kita-service.container`. No `AutoUpdate`: auto-update only looks at running containers; the next backup runs on the image it pulled for `kita-service`. |
+| `User` | `0` |
+| `Exec` | `backup /backup --keep 14` — [`kita-service backup`](cli.md#backup), keeping 14 backups |
+| `Volume` | `kita-service-data.volume:/data:ro` |
+| `Volume` | `%h/kita-service/backups:/backup` |
+| `Network` | `none` |
+| `Type` | `oneshot` |
+| `ExecStartPre` | `mkdir -p %h/kita-service/backups` (the folder must exist before the container starts) |
+| `TimeoutStartSec` | `900` (pulling the image if it is not there) |
+
+No `[Install]` section: the timer starts it. `systemctl --user start kita-service-backup` runs a
+backup at once and returns when it is done; the container is removed afterwards.
+
+- **User.** In a rootless container, root is the host user that runs the units. So the backups
+  in `~/kita-service/backups/` belong to that user on the host and can be copied off without
+  `podman unshare`, and the backup can read the files of the image's user `kita` on the volume.
+- **Read-only volume.** The data volume is mounted read-only: the backup cannot change the live
+  data. It runs next to `kita-service`; SQLite's online backup takes a consistent snapshot while
+  the service runs.
+- **Retention.** Change `--keep` in `Exec=` to keep more or fewer backups.
+
+### `kita-service-backup.timer`
+
+```ini
+--8<-- "deploy/quadlet/kita-service-backup.timer"
+```
+
+| Setting | Value |
+|---|---|
+| `Description` | `Daily backup of kita-service's data volume` |
+| `OnCalendar` | `*-*-* 23:30:00` — daily at 23:30, host time |
+| `Persistent` | `true` — a backup missed while the machine was off runs at the next boot |
+| `WantedBy` | `timers.target` |
+
+It starts `kita-service-backup.service`, the service of the same name. Quadlet does not handle
+timers, so the file goes to `~/.config/systemd/user/`, not next to the Quadlet units, and is
+enabled with `systemctl --user enable --now kita-service-backup.timer`. 23:30 is shortly before
+`podman-auto-update.timer` (daily, around midnight), so the newest backup is always one from
+before an update.
+
 ### Volumes and mounts
 
 | Host side | Container | Holds |
 |---|---|---|
 | volume `kita-service-data` | `/data`, writable | `kita-service.db` (the [state database](state-database.md)), `work/` (fetched PDFs and rendered pages) and `rclone.conf` (the rclone remote with the pCloud login). |
 | directory `~/kita-service/config` | `/config`, read-only | `config.toml`, and a font file if [`stamp.font`](configuration.md#stamp) points there |
+| directory `~/kita-service/backups` | `/backup` in `kita-service-backup` only, writable | the [backups](cli.md#backup); the data volume is mounted read-only there |
 
 The paths inside the container come from the
 [image's environment](configuration.md#environment-variables-set-by-the-container-image).

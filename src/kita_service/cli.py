@@ -1,4 +1,4 @@
-"""The `kita-service` command: `run`, `once`, `ingest`, `health` and `check-config`."""
+"""The `kita-service` command: `run`, `once`, `ingest`, `health`, `check-config` and `backup`."""
 
 import argparse
 import asyncio
@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 import kita_service
+from kita_service.backup import DEFAULT_KEEP, BackupError, backup
 from kita_service.bot import Bot
 from kita_service.clock import Clock, SystemClock
 from kita_service.config import (
@@ -97,6 +98,8 @@ def main(
         match args.command:
             case "health":
                 return _health(environ)
+            case "backup":
+                return _backup(args, environ, clock)
             case "run":
                 config = load_config(path)
                 renderer = renderer or PdftoppmRenderer()
@@ -126,6 +129,7 @@ def main(
         PostError,
         TelegramError,
         OSError,
+        BackupError,
     ) as e:
         print(f"kita-service: {e}", file=sys.stderr)
         return 1
@@ -192,7 +196,27 @@ def _parser() -> argparse.ArgumentParser:
         "exit code 0 when it is up, 1 when it is down or does not answer",
     )
     sub.add_parser("check-config", help="validate the config file and print the settings")
+    backup_cmd = sub.add_parser(
+        "backup",
+        help="back up the state database (a consistent snapshot, also while the service runs), "
+        "rclone.conf and the files of open questions into a new dated folder in DEST, and keep "
+        "only the newest backups",
+    )
+    backup_cmd.add_argument("dest", type=Path, metavar="DEST", help="the backup folder")
+    backup_cmd.add_argument(
+        "--keep",
+        type=_positive_int,
+        default=DEFAULT_KEEP,
+        metavar="N",
+        help=f"how many backups to keep in DEST, the new one included (default {DEFAULT_KEEP})",
+    )
     return parser
+
+
+def _positive_int(raw: str) -> int:
+    if not raw.isdigit() or int(raw) < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number of at least 1, got {raw!r}")
+    return int(raw)
 
 
 def _setup_logging(environ: Mapping[str, str]) -> None:
@@ -396,6 +420,24 @@ def _health(environ: Mapping[str, str]) -> int:
     for warning in body.get("warnings", []):
         print(f"  warning: {warning}")
     return 0 if response.status_code == 200 and status == "up" else 1
+
+
+def _backup(args: argparse.Namespace, environ: Mapping[str, str], clock: Clock) -> int:
+    rclone = environ.get("RCLONE_CONFIG", "").strip()
+    result = backup(
+        args.dest,
+        db_path(environ),
+        Path(rclone) if rclone else None,
+        work_dir(environ),
+        clock.now(),
+        args.keep,
+    )
+    for warning in result.warnings:
+        print(f"kita-service: warning: {warning}", file=sys.stderr)
+    print(f"Backed up to {result.folder}: {', '.join(result.files)}")
+    for folder in result.removed:
+        print(f"Removed old backup {folder.name}")
+    return 0
 
 
 def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock: Clock) -> int:

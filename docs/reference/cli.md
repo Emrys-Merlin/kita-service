@@ -403,6 +403,51 @@ The exit code stays 0. The `Bot` line is `Bot: off (run reads no commands)` whil
 asking for a note` while [`bot.ask_for_note`](configuration.md#bot) is `false`. `Health endpoint` is `off` when
 `KITA_HEALTH_PORT` is `0`.
 
+### `backup`
+
+```sh
+kita-service backup DEST [--keep N]
+```
+
+Back up what kita-service cannot rebuild into a new folder in `DEST`, then delete the oldest
+backups in `DEST` so that only the newest `N` are left. Needs no config file and no Telegram or
+rclone settings; it reads the paths from the environment. It never changes or creates the
+[state database](state-database.md) and is safe to run while [`run`](#run) runs. How to run it
+daily and restore from it: [Back up and restore](../how-to/operate/backup.md).
+
+| Option | Effect |
+|---|---|
+| `DEST` | The backup folder. Created if missing, and made readable by its owner only (mode `700`). |
+| `--keep N` | How many backups to keep in `DEST`, the new one included; a whole number of at least 1. Default `14`. |
+
+Each backup is a folder named after the moment in UTC, `YYYY-MM-DDTHHMMSSZ`
+(`2026-12-15T223000Z`), laid out like the data volume of the container image:
+
+| In the backup | Copied from | Notes |
+|---|---|---|
+| `kita-service.db` | [`KITA_DB`](configuration.md#environment-variables) (the file's own name) | A snapshot with SQLite's online backup: one committed state of the database, also while the service writes to it. The copy must pass `PRAGMA integrity_check`. A missing database is an error. |
+| `rclone.conf` | `RCLONE_CONFIG` (the file's own name) | The rclone remote with the pCloud token. Skipped, with a warning on stderr, if `RCLONE_CONFIG` is not set or the file does not exist. |
+| `work/notes/` | `KITA_WORK_DIR/notes/` (`work` is the folder's own name) | The PDF copies of open [questions for a note](configuration.md#questions-for-a-note) ([`pending_notes`](state-database.md#pending_notes)). Skipped if there is none. |
+
+- **Private.** Every folder of a backup has mode `700`, every file `600`: `rclone.conf` holds a
+  token.
+- **All or nothing.** The backup is written to `DEST/.NAME.partial` and renamed when it is
+  complete. A failed backup leaves nothing behind (a partial folder left by a killed run is
+  deleted by the next one) and deletes no old backup.
+- **Retention.** Only folders named like a backup count; other files and folders in `DEST` are
+  left alone. A backup with the same name as an existing one (two runs in the same second) is an
+  error.
+
+It prints
+
+```text
+Backed up to /backup/2026-12-15T223000Z: kita-service.db, rclone.conf, work/notes/
+Removed old backup 2026-12-01T223000Z
+```
+
+and exits with 0; with 1 if the database is missing, cannot be read or its copy fails the
+integrity check, or a file cannot be written; with 2 for an invalid `--keep`.
+
 ## Logging
 
 Every command logs to stdout, at the level `KITA_LOG_LEVEL` sets
@@ -418,8 +463,8 @@ the same way.
 | Code | Meaning |
 |---|---|
 | 0 | Success; for `run`: stopped by SIGTERM or SIGINT; for `health`: the service is up. |
-| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed (also for an upload), the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed. A failed step also sends an [error message](#failures) to the chat. For `health`: the service is down, does not answer, or its endpoint is off. |
-| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (for `once` without `--pdf`, and for `ingest`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), an invalid `KITA_HEALTH_PORT`, a `--pdf` file that does not exist, or `ingest` without `--pdf`. |
+| 1 | Runtime failure: `pdftoppm` or `rclone` is missing or failed (also for an upload), the [state database](state-database.md) cannot be opened or is newer than supported, the message is too long or fails to render for a file, a post breaks one of [Telegram's limits](configuration.md#telegram-calls), or a Telegram call failed; for `backup`: the database is missing or unreadable, its snapshot fails the integrity check, or the backup cannot be written. A failed step also sends an [error message](#failures) to the chat. For `health`: the service is down, does not answer, or its endpoint is off. |
+| 2 | Configuration or usage error, for example a bad config file (including a [template](templates.md#checks-when-the-config-loads) that does not pass its checks), `KITA_RCLONE_REMOTE` not set (for `once` without `--pdf`, and for `ingest`), `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` not set (without `--dry-run`), an invalid `KITA_HEALTH_PORT`, a `--pdf` file that does not exist, `ingest` without `--pdf`, or a `backup --keep` that is not a whole number of at least 1. |
 
 ## Bot commands
 

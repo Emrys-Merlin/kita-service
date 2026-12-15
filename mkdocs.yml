@@ -88,6 +88,7 @@ nav:
           - Upgrade: how-to/operate/upgrade.md
           - Roll back: how-to/operate/rollback.md
           - Change the config: how-to/operate/change-config.md
+          - Back up and restore: how-to/operate/backup.md
           - Troubleshoot: how-to/operate/troubleshoot.md
       - Develop:
           - Run locally: how-to/develop/run-locally.md

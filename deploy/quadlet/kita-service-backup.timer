@@ -1,0 +1,16 @@
+# Starts kita-service-backup.service daily. A plain systemd unit, not a Quadlet one: install it in
+# ~/.config/systemd/user/ and enable it with `systemctl --user enable --now kita-service-backup.timer`.
+# Install and restore: docs/how-to/operate/backup.md in the repository.
+
+[Unit]
+Description=Daily backup of kita-service's data volume
+
+[Timer]
+# Shortly before podman-auto-update.timer (daily, around midnight): the newest backup is then
+# always one from before an update, which may change the state database.
+OnCalendar=*-*-* 23:30:00
+# A backup missed while the machine was off runs at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -58,3 +58,7 @@ version has changed the state database. Go back to a version that reads it (the 
 the misbehaving release that has the same schema), or to the major tag and wait for a fix. Do not
 delete the database to get around it: it records what was posted, and without it the next check
 posts every PDF in the folder again (within `source.max_age_days`).
+
+If you must run the older version all the same, and the [daily backup](backup.md) is on,
+[restore](backup.md#restore) the newest backup from before the update: it has the old schema.
+Read [what an older backup means](backup.md#what-an-older-backup-means) first.
