@@ -26,8 +26,9 @@ answer either.
 
 `/ingest` downloads the PDF to `KITA_WORK_DIR` and runs `kita_service.ingest.run_ingest` under
 the service's pipeline lock, so an ingest and the weekly check never run at the same time.
-`/check` runs the folder check now (`Service.check_now`), under the same lock; it is not the
-week's scheduled check. What it answers is decided by `check_answer`.
+`/check` answers `check_started` at once, then runs the folder check now (`Service.check_now`),
+under the same lock; it is not the week's scheduled check. What it answers after the check is
+decided by `check_answer`.
 
 **Questions for a note.** With `[bot] ask_for_note` on, the bot turns them on in the service
 (`Service.ask_for_notes`): the folder check then asks about each new file (`kita_service.notes`).
@@ -405,8 +406,13 @@ class Bot:
 
     async def check(self, command: Command) -> None:
         """`/check`: run the folder check now and post every new file. No arguments; any text
-        after the command is ignored."""
+        after the command is ignored.
+
+        It answers `check_started` at once, before waiting for the lock, so the operator sees the
+        command arrived also while another job runs; a failure to send it does not stop the check.
+        """
         reply_to = command.message.message_id
+        await self.answer("check_started", reply_to)
         service = self.service
         try:
             result = await service.locked(service.check_now, reply_to=reply_to)

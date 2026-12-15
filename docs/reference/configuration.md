@@ -51,6 +51,7 @@ names the key (for example `render.dpii`).
 | `bot.already_sent` | `"Diese PDF wurde schon am {{ date }} gesendet. Mit /ingest force schicke ich sie noch einmal."` | the same | The answer when the PDF was posted before. |
 | `bot.not_a_pdf` | `"Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat."` | the same | The answer to `/ingest` without a PDF. |
 | `bot.too_large` | `"Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner."` | the same | The answer to `/ingest` with a file over 20 MB. |
+| `bot.check_started` | `"Suche nach neuen Dateien …"` | the same | The first answer to `/check`, sent at once, before the check runs. |
 | `bot.check_nothing_new` | `"Keine neuen Dateien."` | the same | The answer to `/check` when it posted nothing and asked about nothing. |
 | `bot.check_asked` | *(German text with `count`, see the example file)* | the same, with `count` | The answer to `/check` when it asked for a note about new files. |
 | `bot.ask_for_note` | `true` | `true` or `false` | Ask for a note before the folder check posts a new file, see [Questions for a note](#questions-for-a-note). `false`: post right away. |
@@ -243,7 +244,8 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
   report the service down; a failed `/ingest` or `/check` does not.
 - **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`,
-  `bot.too_large`, `bot.check_nothing_new` and `bot.check_asked` are the bot's answers,
+  `bot.too_large`, `bot.check_started`, `bot.check_nothing_new` and `bot.check_asked` are the
+  bot's answers,
   [Jinja2 templates](templates.md) with the [time variables](templates.md#variables) (`bot.check_asked`
   also gets `count`), checked when the config loads. In
   `bot.already_sent` the time variables are those of the moment the earlier post completed, so

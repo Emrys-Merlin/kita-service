@@ -83,6 +83,7 @@ DEFAULT_BOT_TOO_LARGE = (
     "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: "
     "Bitte lege sie auf anderem Weg in den Ordner."
 )
+DEFAULT_BOT_CHECK_STARTED = "Suche nach neuen Dateien …"
 DEFAULT_BOT_CHECK_NOTHING_NEW = "Keine neuen Dateien."
 DEFAULT_BOT_CHECK_ASKED = (
     "{% if count == 1 %}Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu "
@@ -105,6 +106,7 @@ BOT_TEXTS = {
     "already_sent": DEFAULT_BOT_ALREADY_SENT,
     "not_a_pdf": DEFAULT_BOT_NOT_A_PDF,
     "too_large": DEFAULT_BOT_TOO_LARGE,
+    "check_started": DEFAULT_BOT_CHECK_STARTED,
     "check_nothing_new": DEFAULT_BOT_CHECK_NOTHING_NEW,
     "check_asked": DEFAULT_BOT_CHECK_ASKED,
     "note_question": DEFAULT_BOT_NOTE_QUESTION,
@@ -273,6 +275,9 @@ class BotConfig:
     """The answer to an `/ingest` without a PDF."""
     too_large: Template = field(default_factory=_bot_text("too_large"))
     """The answer to an `/ingest` with a PDF over the Bot API's 20 MB download limit."""
+    check_started: Template = field(default_factory=_bot_text("check_started"))
+    """The first answer to a `/check`, sent at once, before the check (and before waiting for a
+    running job)."""
     check_nothing_new: Template = field(default_factory=_bot_text("check_nothing_new"))
     """The answer to a `/check` that posted nothing and asked about nothing."""
     check_asked: Template = field(default_factory=_bot_text("check_asked"))

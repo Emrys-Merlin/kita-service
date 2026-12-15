@@ -405,9 +405,10 @@ def test_content_posted_while_the_question_is_open(tmp_path: Path, store: Store)
 def test_check_asks_and_says_so(tmp_path: Path, store: Store) -> None:
     s = asking(tmp_path, store, two_files())
     s.handle(check_update(1))
-    assert s.methods() == ["sendPhoto", "sendPhoto", "sendMessage"]
+    assert s.methods() == ["sendMessage", "sendPhoto", "sendPhoto", "sendMessage"]
     assert s.texts() == [
-        "2 neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast."
+        "Suche nach neuen Dateien …",
+        "2 neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.",
     ]
     assert s.calls[-1].reply_to == 201
     # /check is not the week's check.
@@ -415,7 +416,7 @@ def test_check_asks_and_says_so(tmp_path: Path, store: Store) -> None:
     # The weekly check finds the files seen: no second question, no "nothing new" notice.
     weekly_check(s)
     assert store.check_completed(W50)
-    assert s.methods() == ["sendPhoto", "sendPhoto", "sendMessage"]
+    assert s.methods() == ["sendMessage", "sendPhoto", "sendPhoto", "sendMessage"]
 
 
 def test_check_answer_counts_files_asked_about() -> None:
@@ -471,9 +472,9 @@ def test_failed_question_is_reported_and_retried_once(tmp_path: Path, store: Sto
     s.telegram.error = TelegramError("sendPhoto", "Bad Gateway", 502)
     s.handle(check_update(1))
     # Reported as an answer to /check; the file stays unseen, the question unsent.
-    assert s.methods() == ["sendMessage"]
-    assert "send failed" in s.texts()[0]
-    assert s.calls[0].reply_to == 201
+    assert s.methods() == ["sendMessage", "sendMessage"]  # the acknowledgement, the report
+    assert "send failed" in s.texts()[1]
+    assert [call.reply_to for call in s.calls] == [201, 201]
     (note,) = store.open_pending_notes()
     assert (note.asked, note.failed_at) == (False, NOW)
 

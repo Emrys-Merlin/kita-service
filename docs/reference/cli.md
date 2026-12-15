@@ -443,6 +443,12 @@ already sent files, one post per new file, oldest first, each recorded. It takes
 text after the command is ignored (there is no `force`: use [`once --force`](#once) to send a
 file again).
 
+The bot first answers [`bot.check_started`](configuration.md#bot) (default `Suche nach neuen
+Dateien …`) as a reply to the command, at once, every time: before the check starts, and also
+while an `/ingest` or the weekly check is still running, which the check then waits for. An
+empty `bot.check_started` sends no such answer. If it cannot be sent, that is logged and the
+check runs anyway. What follows depends on what the check finds:
+
 - **New files**, while [`bot.ask_for_note`](configuration.md#bot) is on (the default): one
   [question for a note](configuration.md#questions-for-a-note) per file, oldest first, then the
   answer [`bot.check_asked`](configuration.md#bot) (default `2 neue Dateien gefunden. Die Beiträge

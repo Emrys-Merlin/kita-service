@@ -209,7 +209,11 @@ A file that reaches the pCloud folder without the bot — put there by hand, or 
 wait for the next weekly check. When the operator sends `/check` to the bot
 ([why](decisions.md#checking-the-folder-now)), the service runs the very same check at once:
 steps 1–7 above, one post per new file, oldest first, every sent message recorded — after the
-[question for a note](#asking-for-a-note-first), like the weekly check.
+[question for a note](#asking-for-a-note-first), like the weekly check. Before it starts, even
+before it waits for a running `/ingest`, the bot answers the command with a short
+acknowledgement ([`bot.check_started`](../reference/configuration.md#bot)), so the operator
+knows the command arrived while a check with several files, or one waiting for the lock, sends
+nothing for a while.
 
 It differs from the weekly check only in what it does not do:
 

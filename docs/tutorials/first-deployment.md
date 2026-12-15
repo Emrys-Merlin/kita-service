@@ -464,8 +464,8 @@ Send one of the PDFs that were already posted, with `/ingest`, and the bot answe
 nothing is uploaded or sent. `/ingest force` would upload and post it again.
 
 The other way round, a PDF that you put into the pCloud folder yourself (with the pCloud app, for
-example) waits for the next weekly check. To get its post now, send `/check`: the bot asks the
-question from step 5 for each new PDF, then answers
+example) waits for the next weekly check. To get its post now, send `/check`: the bot answers
+`Suche nach neuen Dateien …` at once, asks the question from step 5 for each new PDF, then answers
 `Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu beantwortet hast.`; the
 post follows your answer. With nothing new in the folder, it answers `Keine neuen Dateien.`
 
