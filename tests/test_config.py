@@ -428,6 +428,8 @@ def test_bot_defaults() -> None:
     assert bot.poll_timeout == timedelta(seconds=50)
     assert bot.received.render({}) == "PDF erhalten, wird hochgeladen …"
     assert bot.help.render({}).startswith("Schick mir eine PDF")
+    assert "\n/check – " in bot.help.render({})
+    assert bot.check_nothing_new.render({}) == "Keine neuen Dateien."
     for key in BOT_TEXTS:
         assert bot.text(key).where == f"bot.{key}"
 
@@ -452,6 +454,8 @@ def test_bot_values() -> None:
         ({"help": "{{ note }}"}, r"bot\.help: unknown template variable\(s\) note"),
         ({"already_sent": "{% if %}"}, r"bot\.already_sent: template syntax error"),
         ({"received": "x" * 5000}, r"bot\.received: the text is 5000 characters long"),
+        ({"check_nothing_new": "{{ step }}"}, r"bot\.check_nothing_new: unknown template variable"),
+        ({"check_nothing_new": "{% if %}"}, r"bot\.check_nothing_new: template syntax error"),
         ({"hello": "x"}, r"bot: unknown key\(s\) bot\.hello"),
     ],
 )

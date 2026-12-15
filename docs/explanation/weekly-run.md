@@ -4,7 +4,8 @@
 
 One run turns every new PDF in the pCloud folder into one Telegram post each. The service
 ([`kita-service run`](../reference/cli.md#run)) does it once a week on its own, as the **weekly
-check** ([when](#when-the-weekly-check-runs)); `kita-service once` does the same run by hand. The
+check** ([when](#when-the-weekly-check-runs)); `kita-service once` does the same run by hand, and
+[`/check` in the chat](#check-the-same-run-started-from-the-chat) starts it from the phone. The
 steps below link to their reference pages.
 
 ```mermaid
@@ -105,8 +106,9 @@ flowchart TD
   belongs to the slot's week, and that is the week its record and its "nothing new" notice are
   about.
 - **What counts.** Only the weekly check's own record completes the week. A PDF ingested earlier
-  in the week does not: a file someone put into the folder by hand would otherwise wait a whole
-  week. The ingested file itself is not posted twice — the check recognises its content.
+  in the week does not, and neither does a [`/check`](#check-the-same-run-started-from-the-chat):
+  a file someone put into the folder by hand would otherwise wait a whole week. The files they
+  posted are not posted twice — the check recognises them.
 - **Retries.** A failed check sends its error message (once per week and error), stays
   incomplete and is tried again `retry_interval` (30 minutes) after the attempt, until it
   succeeds or the window ends. Every post that went out before the failure is recorded, so the
@@ -160,3 +162,23 @@ post — reading the file, choosing its name, the upload — under the step `upl
 PDF again retries: a post that stopped halfway resumes, and a file that is already uploaded is
 not uploaded a second time. [`kita-service ingest`](../reference/cli.md#ingest) runs the same
 steps for a local file.
+
+## Check: the same run, started from the chat
+
+A file that reaches the pCloud folder without the bot — put there by hand, or synced in — would
+wait for the next weekly check. When the operator sends `/check` to the bot
+([why](decisions.md#checking-the-folder-now)), the service runs the very same check at once:
+steps 1–7 above, one post per new file, oldest first, every sent message recorded.
+
+It differs from the weekly check only in what it does not do:
+
+- It does **not complete the week's check.** The scheduled check still runs at its slot; the
+  files `/check` posted are seen by then and not posted again.
+- It **never sends the "nothing new" notice.** If it found nothing new, it answers the `/check`
+  message with a short reply ([`bot.check_nothing_new`](../reference/configuration.md#bot),
+  default "Keine neuen Dateien.") instead. New files need no answer: their posts are the answer.
+- A failure is reported as an answer to the `/check` message, every time. The posts sent before
+  it stay posted; the next `/check` (or the weekly check) continues with the file that failed.
+
+`/check`, the weekly check and `/ingest` share one lock, so they never run at the same time: one
+waits for the other.

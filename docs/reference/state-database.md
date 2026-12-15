@@ -72,7 +72,7 @@ SHA-256, not to a week, so several posts in one ISO week are normal. Key: `id`.
 
 | Value | Post |
 |---|---|
-| `check` | Made by the folder check, or by `once --pdf`. |
+| `check` | Made by the folder check (the weekly one, `once`, or `/check` in the chat), or by `once --pdf`. |
 | `ingest` | A PDF the operator sent in: [`kita-service ingest`](cli.md#ingest) or `/ingest` in the chat. `file_name` is the name it was sent in with, not the name it was [uploaded](#uploads) under. |
 
 A PDF with a completed post is not posted again, whatever its source and file name, unless
@@ -216,5 +216,6 @@ handles one twice. Updates from other chats are ignored and not recorded. Key: `
 
 An update is recorded after it was handled. If kita-service stops between the two, the update is
 handled again after the restart; for `/ingest` that is harmless, because a PDF that was already
-posted is recognised by its SHA-256 and answered with "already sent". No message texts or chat
+posted is recognised by its SHA-256 and answered with "already sent", and so is it for `/check`,
+whose files are then seen (or already posted) and not posted again. No message texts or chat
 ids are stored.

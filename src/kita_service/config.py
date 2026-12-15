@@ -57,6 +57,9 @@ DEFAULT_BOT_HELP = "\n".join(
         "/ingest Sommerfest – hängt den Text an die Nachricht an.",
         "/ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.",
         "Du kannst auch mit /ingest auf eine PDF im Chat antworten.",
+        "",
+        "/check – prüft den Ordner jetzt und schickt jede neue PDF, die dort liegt, als Beitrag "
+        "zurück (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).",
     ]
 )
 DEFAULT_BOT_RECEIVED = "PDF erhalten, wird hochgeladen …"
@@ -71,12 +74,14 @@ DEFAULT_BOT_TOO_LARGE = (
     "Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: "
     "Bitte lege sie auf anderem Weg in den Ordner."
 )
+DEFAULT_BOT_CHECK_NOTHING_NEW = "Keine neuen Dateien."
 BOT_TEXTS = {
     "help": DEFAULT_BOT_HELP,
     "received": DEFAULT_BOT_RECEIVED,
     "already_sent": DEFAULT_BOT_ALREADY_SENT,
     "not_a_pdf": DEFAULT_BOT_NOT_A_PDF,
     "too_large": DEFAULT_BOT_TOO_LARGE,
+    "check_nothing_new": DEFAULT_BOT_CHECK_NOTHING_NEW,
 }
 """The bot's answers: config key -> default text. Each is a template with `BOT_VARIABLES`."""
 POLL_TIMEOUT_RANGE = (timedelta(seconds=1), timedelta(minutes=5))
@@ -194,7 +199,7 @@ def _bot_text(key: str) -> Callable[[], Template]:
 
 @dataclass(frozen=True)
 class BotConfig:
-    """The Telegram bot that reads the operator's commands (`/ingest`, `/help`) in `run`.
+    """The Telegram bot that reads the operator's commands (`/ingest`, `/check`, `/help`) in `run`.
 
     Every answer is a template with the time variables; an empty one sends nothing.
     """
@@ -212,6 +217,8 @@ class BotConfig:
     """The answer to an `/ingest` without a PDF."""
     too_large: Template = field(default_factory=_bot_text("too_large"))
     """The answer to an `/ingest` with a PDF over the Bot API's 20 MB download limit."""
+    check_nothing_new: Template = field(default_factory=_bot_text("check_nothing_new"))
+    """The answer to a `/check` that posted nothing."""
 
     def text(self, key: str) -> Template:
         """The template of the answer `key` (a key of `BOT_TEXTS`)."""
@@ -454,6 +461,7 @@ def _bot(table: Mapping[str, Any], timezone: ZoneInfo) -> BotConfig:
         already_sent=texts["already_sent"],
         not_a_pdf=texts["not_a_pdf"],
         too_large=texts["too_large"],
+        check_nothing_new=texts["check_nothing_new"],
     )
 
 

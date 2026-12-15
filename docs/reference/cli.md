@@ -33,9 +33,9 @@ with 0.
   in [Schedule](configuration.md#schedule). Its first tick is right after the start.
 - A failed check sends an [error message](#failures) and is retried; it never ends the service.
   A completed check that posted nothing sends the ["nothing new" notice](configuration.md#notices).
-- Next to the loop, the bot reads the chat for [commands](#bot-commands) (`/ingest`, `/help`),
-  unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest` and the weekly check never
-  run at the same time: one waits for the other.
+- Next to the loop, the bot reads the chat for [commands](#bot-commands) (`/ingest`, `/check`,
+  `/help`), unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest`, a `/check` and
+  the weekly check never run at the same time: one waits for the other.
 - It serves the [health endpoint](health-endpoint.md) on
   [`KITA_HEALTH_PORT`](configuration.md#environment-variables) (8081; `0`: off). A port that
   cannot be opened is logged as an error, and the service runs without the endpoint.
@@ -297,7 +297,7 @@ Stamp text (example values, page 1):
 Telegram: page images, then the PDF; bot and chat set
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
-Bot: on in run: /ingest, /help; long polling with timeout 50s
+Bot: on in run: /ingest, /check, /help; long polling with timeout 50s
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
 Log level: INFO
@@ -353,7 +353,8 @@ The exit code stays 0. The `Bot` line is `Bot: off (run reads no commands)` whil
 
 While [`run`](#run) runs, the bot reads the chat for commands (unless
 [`bot.enabled`](configuration.md#bot) is `false`). How to use them from a phone:
-[Ingest a PDF from the phone](../how-to/operate/ingest-from-phone.md).
+[Ingest a PDF from the phone](../how-to/operate/ingest-from-phone.md),
+[Post a file you put into the folder](../how-to/operate/check-folder-now.md).
 
 - **Only the configured chat.** The bot acts only on messages in
   [`TELEGRAM_CHAT_ID`](configuration.md#environment-variables), which must be a numeric chat id.
@@ -365,7 +366,7 @@ While [`run`](#run) runs, the bot reads the chat for commands (unless
 - **Answers.** Every answer is a reply to the command, with a text from
   [`[bot]`](configuration.md#bot) (German by default). An empty text sends nothing.
 - **Command menu.** At the start, `run` sets the bot's command menu (`setMyCommands`) to
-  `/ingest` and `/help`. If that fails, it is logged and the commands work anyway.
+  `/ingest`, `/check` and `/help`. If that fails, it is logged and the commands work anyway.
 - **Exactly once.** Every handled message is recorded in the
   [state database](state-database.md#telegram_updates), and Telegram is told to forget it; a
   restart continues after the last one.
@@ -373,6 +374,7 @@ While [`run`](#run) runs, the bot reads the chat for commands (unless
 | Command | Effect |
 |---|---|
 | `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post, see [below](#ingest-command). |
+| `/check` | Run the folder check now and post every new file, see [below](#check-command). |
 | `/help`, `/start` | Answer with the usage text [`bot.help`](configuration.md#bot). |
 
 ### `/ingest` {#ingest-command}
@@ -414,3 +416,32 @@ A failure is answered with the [error message](configuration.md#errors), as a re
 the same error was sent before: the step `upload` for the download and everything up to the
 upload, otherwise the step of the post. The update still counts as handled; send the PDF again
 to retry, which resumes a post that stopped halfway and does not upload the file a second time.
+
+### `/check` {#check-command}
+
+```text
+/check
+```
+
+Run the [folder check](#the-folder-check) now, as a text message in the chat. It is the weekly
+check, started from the chat ([why](../explanation/decisions.md#checking-the-folder-now)): the
+same selection ([`source.pattern`](configuration.md#file-selection),
+[`source.max_age_days`](configuration.md#file-selection)), the same rules for new, seen and
+already sent files, one post per new file, oldest first, each recorded. It takes no arguments;
+text after the command is ignored (there is no `force`: use [`once --force`](#once) to send a
+file again).
+
+- **New files:** their posts (page album, message, PDF) are the answer; they go to the chat as
+  usual, not as replies.
+- **Nothing posted** (no new file, or only files whose content was posted before, by `/ingest`
+  for example): the bot answers [`bot.check_nothing_new`](configuration.md#bot) (default
+  `Keine neuen Dateien.`).
+- **A failure** is answered with the [error message](configuration.md#errors), as a reply, even
+  if the same error was sent before. The posts before the failure stay posted and recorded; the
+  next `/check`, or the weekly check, continues with the file that failed. The update still
+  counts as handled.
+
+`/check` is not the week's scheduled check: it records nothing about the week, and it never sends
+the ["nothing new" notice](configuration.md#notices). The weekly check still runs at its slot,
+and skips the files `/check` already posted. `/check`, `/ingest` and the weekly check share one
+lock and never run at the same time.

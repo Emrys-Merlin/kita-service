@@ -25,6 +25,8 @@ answer either.
 
 `/ingest` downloads the PDF to `KITA_WORK_DIR` and runs `kita_service.ingest.run_ingest` under
 the service's pipeline lock, so an ingest and the weekly check never run at the same time.
+`/check` runs the folder check now (`Service.check_now`), under the same lock; it is not the
+week's scheduled check. What it answers is decided by `check_answer`.
 
 **Threads.** The bot calls Telegram through its own client (the CLI gives it a `BotApiClient` of
 its own), one request at a time, each in a daemon thread: a long poll in flight never delays the
@@ -46,6 +48,7 @@ from kita_service.config import BOT_TEXTS, format_duration
 from kita_service.errors import FailedStep, StepFailed
 from kita_service.ingest import run_ingest
 from kita_service.notify import report_failure
+from kita_service.pipeline import CheckResult
 from kita_service.service import Service
 from kita_service.telegram import Document, Message, TelegramClient, TelegramError, Update
 from kita_service.templates import TemplateRenderError, time_values
@@ -119,6 +122,14 @@ def ingest_args(args: str) -> tuple[bool, str]:
     return False, args.strip()
 
 
+def check_answer(result: CheckResult) -> str | None:
+    """The answer (a key of `[bot]`) to a `/check` that completed with `result`; None if the posts
+    themselves are the answer."""
+    if result.posted:
+        return None
+    return "check_nothing_new"
+
+
 def is_pdf(document: Document) -> bool:
     """A PDF by its MIME type or its name."""
     name = (document.file_name or "").lower()
@@ -152,6 +163,7 @@ class Bot:
         self.update_handlers: dict[str, UpdateHandler] = {"message": self.handle_message}
         self.commands: dict[str, BotCommand] = {
             "ingest": BotCommand(self.ingest, "PDF hochladen und als Beitrag zurückschicken"),
+            "check": BotCommand(self.check, "Ordner jetzt nach neuen PDFs durchsuchen"),
             "help": BotCommand(self.help, "Kurze Anleitung"),
             "start": BotCommand(self.help),
         }
@@ -367,6 +379,21 @@ class Bot:
             at = post.completed_at if post is not None else None
             await self.answer("already_sent", reply_to, at)
 
+    async def check(self, command: Command) -> None:
+        """`/check`: run the folder check now and post every new file. No arguments; any text
+        after the command is ignored."""
+        reply_to = command.message.message_id
+        service = self.service
+        try:
+            result = await service.locked(service.check_now, reply_to=reply_to)
+        except StepFailed as failure:
+            # Reported to the chat by check_now, as an answer to the command.
+            logger.info("/check in update %d failed: %s", command.update_id, failure.step)
+            return
+        key = check_answer(result)
+        if key is not None:
+            await self.answer(key, reply_to)
+
     async def _download(self, document: Document, folder: Path, reply_to: int) -> Path | None:
         """Download `document` into `folder` under its own (safe) name; a failure is reported
         to the chat (step `upload`) and gives None."""
@@ -440,6 +467,7 @@ __all__ = [
     "CommandHandler",
     "MessageHandler",
     "UpdateHandler",
+    "check_answer",
     "ingest_args",
     "is_pdf",
     "off_loop",

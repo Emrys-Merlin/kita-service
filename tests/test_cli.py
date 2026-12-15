@@ -281,6 +281,15 @@ def test_check_config_invalid(workdir: Path, capsys: pytest.CaptureFixture[str])
     assert "render.dpii" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("text", ["{{ note }}", "{% if %}"])
+def test_check_config_bad_bot_answer(
+    workdir: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    (workdir / "config.toml").write_text(f'[bot]\ncheck_nothing_new = "{text}"\n')
+    assert main(["check-config"], {}) == 2
+    assert "bot.check_nothing_new" in capsys.readouterr().err
+
+
 def test_bad_log_level(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["check-config"], {"KITA_LOG_LEVEL": "loud"}) == 2
     assert "KITA_LOG_LEVEL" in capsys.readouterr().err

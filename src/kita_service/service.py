@@ -36,7 +36,7 @@ from kita_service.notify import (
     report_failure,
     run_succeeded,
 )
-from kita_service.pipeline import Pipeline, check
+from kita_service.pipeline import CheckResult, Pipeline, check
 from kita_service.schedule import Action, Decision, due
 from kita_service.source import Source
 from kita_service.store import Store
@@ -175,6 +175,24 @@ class Service:
         self.health.record_check(CheckOutcome(week, now, "completed", posted=posted))
         notify_nothing_new_if_due(self.notifier, week, posted=posted)
         run_succeeded(self.notifier)
+
+    def check_now(self, *, reply_to: int | None = None) -> CheckResult:
+        """The folder check outside the schedule (the bot's `/check`). Synchronous.
+
+        The same `check` as the weekly one, but it is not the week's check: nothing is recorded
+        in `weekly_checks` and no "nothing new" notice is sent. A failure is reported with
+        `report_failure` — as an answer to `reply_to`, if given — and raised again as
+        `StepFailed`; a success clears the open error messages.
+        """
+        logger.info("folder check on request starts")
+        try:
+            result = check(self.pipeline, self.source, self.work, self.out)
+        except StepFailed as failure:
+            report_failure(self.notifier, failure, reply_to=reply_to)
+            raise
+        logger.info("folder check on request completed: %d file(s) posted", len(result.posted))
+        run_succeeded(self.notifier)
+        return result
 
     def _report_missed(self, decision: Decision, now: datetime) -> None:
         end = decision.until.astimezone(self.config.timezone)

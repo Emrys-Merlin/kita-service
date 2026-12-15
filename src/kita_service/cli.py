@@ -143,7 +143,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "run",
         help="run the service until SIGTERM or SIGINT: the weekly check on its schedule, "
-        "the bot's commands (/ingest), the health endpoint",
+        "the bot's commands (/ingest, /check), the health endpoint",
     )
     once = sub.add_parser("once", help="run the folder check once: post every new file (or --pdf)")
     once.add_argument("--dry-run", action="store_true", help="send and record nothing")
@@ -503,9 +503,8 @@ def _bot_line(config: Config) -> str:
     bot = config.bot
     if not bot.enabled:
         return "off (run reads no commands)"
-    return (
-        f"on in run: /ingest, /help; long polling with timeout {format_duration(bot.poll_timeout)}"
-    )
+    timeout = format_duration(bot.poll_timeout)
+    return f"on in run: /ingest, /check, /help; long polling with timeout {timeout}"
 
 
 def _max_age_warning(config: Config) -> str | None:
