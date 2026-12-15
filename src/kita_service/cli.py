@@ -17,6 +17,7 @@ import kita_service
 from kita_service.bot import Bot
 from kita_service.clock import Clock, SystemClock
 from kita_service.config import (
+    BOT_TEXTS,
     Config,
     ConfigError,
     config_path,
@@ -58,6 +59,7 @@ from kita_service.templates import (
     EXAMPLE_ORIGINAL_NAME,
     EXAMPLE_PAGE,
     EXAMPLE_PAGES,
+    Template,
     TemplateRenderError,
     example_values,
 )
@@ -405,6 +407,7 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
             print, "Stamp text (example values, page 1)", _stamp_preview(config, clock, message)
         )
     print(f"Telegram: {_telegram_line(config, environ)}")
+    _text_previews(config, clock)
     ingest_name = _ingest_preview(config, clock)
     print(
         f"Ingest: {EXAMPLE_ORIGINAL_NAME}{EXAMPLE_EXT} is stored as {ingest_name!r} "
@@ -412,6 +415,9 @@ def _check_config(path: Path, config: Config, environ: Mapping[str, str], clock:
     )
     print(f"Schedule: {_schedule_line(config)}")
     print(f"Bot: {_bot_line(config)}")
+    if config.bot.enabled:
+        for key in BOT_TEXTS:
+            _echo_preview(f"bot.{key}", config.bot.text(key), config, clock)
     nxt = next_slot(config.schedule, config.timezone, clock.now())
     print(f"Next scheduled check: {nxt:%Y-%m-%d %H:%M %Z}")
     for warning in (_max_age_warning(config), _ingest_pattern_warning(config, ingest_name)):
@@ -432,6 +438,21 @@ def _message_preview(config: Config, clock: Clock) -> str:
         )
     except TemplateRenderError as e:
         raise ConfigError(str(e)) from e
+
+
+def _text_previews(config: Config, clock: Clock) -> None:
+    """The error message and the notice, rendered now with the example values."""
+    _echo_preview("errors.template", config.errors.template, config, clock)
+    _echo_preview("notices.nothing_new", config.notices.nothing_new, config, clock)
+
+
+def _echo_preview(key: str, template: Template, config: Config, clock: Clock) -> None:
+    """`key (example values):` and the template rendered now; `(empty)` if it renders empty."""
+    try:
+        text = template.render(example_values(config.timezone, clock.now()))
+    except TemplateRenderError as e:
+        raise ConfigError(str(e)) from e
+    echo_text(print, f"{key} (example values)", text)
 
 
 def _ingest_preview(config: Config, clock: Clock) -> str:

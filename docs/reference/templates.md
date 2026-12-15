@@ -73,8 +73,8 @@ error goes out in a [fixed text](configuration.md#errors) instead.
 All values are computed for the current time in the config's
 [`timezone`](configuration.md#config-file). The *Example* column holds the example values: the
 load-time check renders with all of them (14 December 2026, 18:00); the `check-config` preview
-uses the current time instead and the examples for `file_name`, `pages`, `note`,
-`original_name` and `ext`.
+uses the current time instead and the examples for all other variables (every template it
+shows takes the ones it allows).
 
 The **time variables**, in every template:
 

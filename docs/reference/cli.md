@@ -304,9 +304,47 @@ Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page h
 Stamp text (example values, page 1):
   KW 50/2026 Sommerfest
 Telegram: page images, then the PDF; bot and chat set
+errors.template (example values):
+  ⚠️ kita-service: fetch failed — list: rclone failed with exit code 3: directory not found
+notices.nothing_new (example values):
+  Diese Woche keine neue PDF gefunden.
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
 Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
+bot.help (example values):
+  Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner ab und schicke dir den Beitrag zum Weiterleiten zurück.
+
+  /ingest Sommerfest – hängt den Text an die Nachricht an.
+  /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
+  Du kannst auch mit /ingest auf eine PDF im Chat antworten.
+
+  /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
+
+  Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag.
+bot.received (example values):
+  PDF erhalten, wird hochgeladen …
+bot.already_sent (example values):
+  Diese PDF wurde schon am 15.12.2026 gesendet. Mit /ingest force schicke ich sie noch einmal.
+bot.not_a_pdf (example values):
+  Bitte schick eine PDF als Datei mit der Bildunterschrift /ingest, oder antworte mit /ingest auf eine PDF im Chat.
+bot.too_large (example values):
+  Die Datei ist größer als 20 MB. So große Dateien kann ein Bot nicht herunterladen: Bitte lege sie auf anderem Weg in den Ordner.
+bot.check_started (example values):
+  Suche nach neuen Dateien …
+bot.check_nothing_new (example values):
+  Keine neuen Dateien.
+bot.check_asked (example values):
+  2 neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.
+bot.note_question (example values):
+  Neue Datei: Wochenplan KW51 (4 Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe auf „Ohne Notiz“.
+bot.no_note_button (example values):
+  Ohne Notiz
+bot.no_note_toast (example values):
+  Wird ohne Notiz gesendet.
+bot.note_reminder (example values):
+  Noch keine Antwort – ohne Notiz wird die Datei in 6 Stunden gesendet.
+bot.note_too_late (example values):
+  Diese Datei wurde schon gesendet.
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
 Log level: INFO
@@ -323,6 +361,13 @@ them; it never shows the token.
 The `Message` lines show [`message.template`](configuration.md#message) rendered for the current
 time, with the [example values](templates.md#variables) for the file name, the page count and
 the note; `(empty)` if the text is empty.
+
+The `errors.template` and `notices.nothing_new` lines show the [error message](configuration.md#errors)
+and the [notice](configuration.md#notices) the same way, the error message for a failed `fetch`
+with an example `error`. While [`bot.enabled`](configuration.md#bot) is `true`, each of the
+bot's texts follows the `Bot` line, `bot.help` to `bot.note_too_late`, with the example values
+for `file_name`, `pages`, `remaining` (`6 Stunden`) and `count` (`2`). Every text is printed in
+full; `(empty)` means the text renders empty, which sends nothing.
 
 The `Stamp` line is `Stamp: off` while [`stamp.enabled`](configuration.md#stamp) is `false`.
 When it is on, the line lists the stamp's settings (colours as `#rrggbbaa`), and the
