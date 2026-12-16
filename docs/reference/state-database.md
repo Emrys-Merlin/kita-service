@@ -31,7 +31,7 @@ and `pending_notes.post_id` refer to `posts.id`.
 
 ## Schema version
 
-The schema version is `PRAGMA user_version`; the current one is **7**. Every command that opens
+The schema version is `PRAGMA user_version`; the current one is **8**. Every command that opens
 the database applies the migrations from the stored version up to its own, each in one
 transaction; a new file starts at `0` and is migrated all the way. Migrations are only ever
 appended, never changed.
@@ -49,6 +49,7 @@ older image after a rollback past a schema change.
 | 5 | `uploads` |
 | 6 | `telegram_updates` |
 | 7 | `pending_notes` |
+| 8 | `pending_notes.reminder_message_id` |
 
 ## Tables
 
@@ -251,6 +252,7 @@ no second question. Key: `id`.
 | `outcome` | `TEXT` | yes | How the question was answered, see below; empty while it waits. Only the first answer is recorded. |
 | `failed_at` | `TEXT` | yes | Moment sending the question, the reminder or the post last failed; the next attempt waits until [`schedule.retry_interval`](configuration.md#schedule) after it. Empty after a success. |
 | `post_id` | `INTEGER` | yes | The post (`posts.id`) once it is out, or the earlier post of the same content if one completed in the meantime. Set: the row is done. |
+| `reminder_message_id` | `INTEGER` | yes | Telegram's message ID of the reminder; empty until it is sent, with an empty [`bot.note_reminder`](configuration.md#bot), and for reminders sent before schema version 8. |
 
 `outcome` values:
 
@@ -261,5 +263,12 @@ no second question. Key: `id`.
 | `timeout` | No answer within [`bot.note_timeout`](configuration.md#bot): posted without a note. |
 
 A question is sent once per row: once `asked_at` is set it is never sent again. An answer that
-arrives when `outcome` is already set gets [`bot.note_too_late`](configuration.md#bot) and
-changes nothing.
+arrives when `outcome` is already set changes nothing: once the row is done it gets
+[`bot.note_too_late`](configuration.md#bot); while it is open (its post failed and waits for the
+retry) it gets [`bot.note_retry`](configuration.md#bot) and the post is tried again at once,
+with the first answer's `note`.
+
+`/ingest` as a reply to the question or the reminder (or to any message of a post, found by its
+ID in [`messages`](#messages)) posts the file again from the base folder; for an open row it
+posts it with the command's note and sets `post_id`. See
+[`/ingest`](../how-to/operate/ingest-from-phone.md).

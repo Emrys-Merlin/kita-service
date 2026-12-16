@@ -42,4 +42,28 @@ To post a PDF that was already sent once more — say the first post was deleted
 `/ingest force`, or `/ingest force Sommerfest` with a text. It is uploaded again, under the next
 free name (`…_2.pdf`), and posted as a new post.
 
-All options of the command: [Bot commands](../../reference/cli.md#ingest-command).
+## Send a file from the folder again
+
+For a file that is in the base folder already — one the weekly check or `/check` found, or one
+you ingested before — you do not need the PDF on the phone, and its size does not matter (the
+bot takes it from the folder, not from Telegram). Answer one of the bot's messages about that
+file with `/ingest force`, or `/ingest force Sommerfest` with a text:
+
+- the question for a note, or its reminder;
+- any message of its post: a page image, the PDF, or the notice that the PDF was left out.
+
+The bot answers `PDF erhalten, wird hochgeladen …` and sends the post again. Nothing is uploaded.
+
+- The file still waits for its post — its question is unanswered, or the post failed? Answer
+  with `/ingest Sommerfest` (no `force` needed): it is posted now with that text, and not again
+  later.
+- Without `force`, a file that was posted gets `Diese PDF wurde schon am DATE gesendet. …`.
+- `Die Datei ist nicht mehr im Ordner.`: the file was deleted, moved or replaced in the base
+  folder since. Put it back, or send it to the bot as a PDF.
+
+A post that failed is also tried again when you simply answer its question once more: the bot
+answers `Der Beitrag ist noch nicht raus – ich versuche es jetzt noch einmal.` and posts with
+the note of your first answer.
+
+All options of the command: [Bot commands](../../reference/cli.md#ingest-command) and
+[as a reply](../../reference/cli.md#ingest-reply).

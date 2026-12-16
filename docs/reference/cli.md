@@ -508,7 +508,7 @@ While [`run`](#run) runs, the bot reads the chat for commands (unless
   ("Ohne Notiz") means none. Neither is a command; the file's post is the answer.
 | Command | Effect |
 |---|---|
-| `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post, see [below](#ingest-command). |
+| `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post; as a reply to one of the bot's messages about a file, post that file again from the base folder. See [below](#ingest-command). |
 | `/check` | Run the folder check now and post every new file, see [below](#check-command). |
 | `/help`, `/start` | Answer with the usage text [`bot.help`](configuration.md#bot). |
 
@@ -552,6 +552,38 @@ the same error was sent before: the step `upload` for the download and everythin
 upload, otherwise the step of the post. The update still counts as handled; send the PDF again
 to retry, which resumes a post that stopped halfway and does not upload the file a second time
 (unless the earlier upload is missing from the base folder, see [`ingest`](#ingest)).
+
+#### As a reply to the bot's message about a file {#ingest-reply}
+
+`/ingest [force] [NOTE]` as a reply to one of the bot's own messages about a file posts that file
+again, taken from the base folder, not from Telegram: the 20 MB download limit does not apply,
+and nothing is uploaded ([why](../explanation/decisions.md#sending-a-file-again-from-the-chat)).
+The messages that count are a [question for a note](configuration.md#questions-for-a-note), its
+reminder, and every message of a post: a page image or album, the PDF, the
+[notice](configuration.md#pdf-over-the-limit) in place of a PDF over the limit. The bot finds the
+file by the message's ID in the [state database](state-database.md#messages). A reply to any
+other message without a PDF gets [`bot.not_a_pdf`](configuration.md#bot), as before.
+
+The bot
+
+1. answers [`bot.received`](configuration.md#bot);
+2. if the file has an open question for a note (unanswered, or answered but its post failed):
+   posts it now with `NOTE` from the copy kept under `KITA_WORK_DIR/notes/` (or, if that is gone,
+   from the base folder) and closes the question, so it is not posted again later. An unanswered
+   question loses its button. `force` is not needed: the file was never posted;
+3. otherwise, if the file was posted before and `force` is not given: answers
+   [`bot.already_sent`](configuration.md#bot), nothing else;
+4. otherwise fetches the file from the base folder, from the path it was last known under (asked
+   about, uploaded by an ingest, or seen by the folder check), and posts it with `NOTE` — with
+   `force`, as a new post marked `forced`. A file at that path with other content (replaced in
+   place) does not count. Neither a kept copy nor the file in the folder → answers
+   [`bot.file_gone`](configuration.md#bot) (default `Die Datei ist nicht mehr im Ordner.`).
+
+The post runs under the same lock as the weekly check and the questions, so it is never sent
+twice. As with a PDF, `/ingest` never asks for a note, and a PDF over Telegram's 50 MB limit is
+[left out](configuration.md#pdf-over-the-limit). A failure is answered with the error message as
+a reply; a failed post of an open question is also retried by the service, like any failed
+question.
 
 ### `/check` {#check-command}
 

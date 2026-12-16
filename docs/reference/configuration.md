@@ -63,7 +63,9 @@ names the key (for example `render.dpii`).
 | `bot.no_note_button` | `"Ohne Notiz"` | a [template](templates.md), not empty | The text of the question's button. |
 | `bot.no_note_toast` | `"Wird ohne Notiz gesendet."` | a [template](templates.md), at most 200 characters rendered | The short notice Telegram shows when the button is tapped. Empty: none. |
 | `bot.note_reminder` | `"Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."` | a [template](templates.md) with `file_name`, `pages` and `remaining`, at most 4096 characters rendered | The reminder. Empty: no reminder. |
-| `bot.note_too_late` | `"Diese Datei wurde schon gesendet."` | a [template](templates.md), at most 4096 characters rendered | The answer to an answer for a question that was already answered or timed out. |
+| `bot.note_too_late` | `"Diese Datei wurde schon gesendet."` | a [template](templates.md), at most 4096 characters rendered | The answer to an answer for a question whose file was already posted. |
+| `bot.note_retry` | `"Der Beitrag ist noch nicht raus – ich versuche es jetzt noch einmal."` | the same | The answer to an answer for a question that was answered before but whose post is not out yet (it failed); the post is tried again at once. |
+| `bot.file_gone` | `"Die Datei ist nicht mehr im Ordner."` | the same | The answer to [`/ingest` as a reply](cli.md#ingest-reply) to the bot's message about a file that is no longer in the base folder. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
 10000 px, and it recompresses larger photos anyway, so a higher value only costs time.
@@ -272,8 +274,8 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
   report the service down; a failed `/ingest` or `/check` does not.
 - **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`,
-  `bot.too_large`, `bot.check_started`, `bot.check_nothing_new` and `bot.check_asked` are the
-  bot's answers,
+  `bot.too_large`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new` and
+  `bot.check_asked` are the bot's answers,
   [Jinja2 templates](templates.md) with the [time variables](templates.md#variables) (`bot.check_asked`
   also gets `count`), checked when the config loads. In
   `bot.already_sent` the time variables are those of the moment the earlier post completed, so
@@ -288,6 +290,7 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
     /ingest Sommerfest – hängt den Text an die Nachricht an.
     /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
     Du kannst auch mit /ingest auf eine PDF im Chat antworten.
+    Antworte mit /ingest force auf meine Frage oder einen Beitrag zu einer Datei im Ordner, um sie noch einmal zu schicken – auch PDFs über 20 MB.
 
     /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
 
@@ -321,7 +324,11 @@ default) and the bot runs ([`bot.enabled`](#bot)). Without the bot nobody could 
    on the button means no note; Telegram shows `bot.no_note_toast`. Either way the button is
    removed and the file is posted at once, with the note in its message. Only the first answer
    counts: a later one, or one after the timeout, gets `bot.note_too_late` as a reply and posts
-   nothing. Answers from other chats are ignored, like every message from them.
+   nothing — unless the post is not out yet (it failed and waits for its retry): then the later
+   answer gets `bot.note_retry` and the post is tried again at once, with the first answer's
+   note; the later answer's text is ignored. Answers from other chats are ignored, like every
+   message from them. To post with another note, or to post before the question is answered,
+   reply to the question with [`/ingest NOTE`](cli.md#ingest-reply).
 3. **No answer.** `bot.note_reminder_after` after the question, one reminder goes out as a reply
    to it (`bot.note_reminder`; `remaining` is the time left, in German, rounded to a quarter of
    an hour: `6 Stunden`). `bot.note_timeout` after the question, the file is posted without a
@@ -330,7 +337,8 @@ default) and the bot runs ([`bot.enabled`](#bot)). Without the bot nobody could 
    posts at once, without the reminder.
 4. **Failures.** A question, reminder or post that fails sends an [error message](#errors) —
    as a reply to the question (or to `/check`), the first time — and is tried again
-   [`schedule.retry_interval`](#schedule) later, until it succeeds. A question is never sent
+   [`schedule.retry_interval`](#schedule) later, until it succeeds, or at once on a later answer
+   to the question (its error message goes out once a week, like the loop's). A question is never sent
    twice for the same file, and a post that stopped halfway resumes.
 
 The questions, the answers and the posts all run under the same lock as the weekly check,

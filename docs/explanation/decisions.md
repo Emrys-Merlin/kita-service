@@ -88,6 +88,33 @@ post are built and tested without any chat.
 Telegram lets a bot download files of at most 20 MB, so a larger PDF has to reach pCloud another
 way.
 
+## Sending a file again from the chat
+
+Sometimes a file that is already in the folder has to be posted (again): its post failed, the
+operator deleted the post, or it should go out now with another note. `/ingest` with the PDF does
+not help there: the file may be over the 20 MB a bot can download, it would be uploaded a second
+time, and it may not be on the phone at all. `/check` does not either: it sees the file as done.
+That left only `once --force` on the server.
+
+So `/ingest` as a **reply to one of the bot's own messages about the file** — the question for a
+note, its reminder, or any message of the post — posts that file again from the folder.
+
+- **No new command.** It is `/ingest` with the same `force` and note, pointed at a file by the
+  message it answers, just as a reply to a PDF in the chat already was. Replying is how the
+  operator already names a file (the answer to a question for a note works the same way).
+- **From the folder, not from Telegram.** The bot looks the replied-to message up in the state
+  database, which records every message it sent per file, and fetches the file from pCloud by
+  the path it was known under. Telegram's download limit does not apply, nothing is uploaded,
+  and pCloud stays the one archive. A file replaced in place since is not taken: its SHA-256 no
+  longer matches.
+- **Still exactly once.** It runs under the same lock as the weekly check and the questions.
+  A file whose question is still open is posted with the command's note and the question is
+  closed, so the loop does not post it a second time. A file posted before needs `force`, as
+  everywhere else.
+
+A late answer to a question whose post failed is the same wish in other words, so it retries the
+post at once instead of being turned away as too late; the note of the first answer stays.
+
 ## Checking the folder now
 
 Files also reach the pCloud folder without the bot: the operator puts them there by hand (with
@@ -101,8 +128,9 @@ a second copy under a name with a counter — and it may not be on the phone as 
 
 - **No new behaviour, only a trigger.** `/check` runs exactly the weekly check: the same
   selection, the same "new" and "already posted" rules, one post per new file, oldest first,
-  under the same lock as the weekly check and `/ingest`. It takes no arguments; sending a file
-  again stays `once --force` on the command line.
+  under the same lock as the weekly check and `/ingest`. It takes no arguments; to send a file
+  again, [reply to the bot's message about it](#sending-a-file-again-from-the-chat) with
+  `/ingest force`.
 - **It is not the week's check.** The scheduled check still runs at its slot, and the weekly
   "nothing new" notice comes only from it. Files that `/check` posted are seen by then and not
   posted again. An empty `/check` gets a short answer of its own instead.
@@ -129,6 +157,10 @@ page 1 as a photo, a question, and a button for "no note".
   how its pages will look — without opening anything.
 - **Never blocking.** An unanswered question gets one reminder and then posts without a note. A
   busy week still gets its post, just without the note; the times are configurable.
+- **A late answer is not turned away while nothing went out.** If the post after the first
+  answer failed, a second answer retries it at once, with the first answer's note, rather than
+  claiming the file was sent; to post with another note, `/ingest NOTE` as a reply to the
+  question does that ([Sending a file again from the chat](#sending-a-file-again-from-the-chat)).
 - **Only where someone can answer.** The question needs the bot that reads the chat. `once` on the
   command line and `/ingest` never ask, and `bot.ask_for_note = false` restores posting right
   away.

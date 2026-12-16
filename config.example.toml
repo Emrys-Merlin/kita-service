@@ -113,6 +113,7 @@ Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im 
 /ingest Sommerfest – hängt den Text an die Nachricht an.
 /ingest force – schickt eine PDF noch einmal, die schon gesendet wurde.
 Du kannst auch mit /ingest auf eine PDF im Chat antworten.
+Antworte mit /ingest force auf meine Frage oder einen Beitrag zu einer Datei im Ordner, um sie noch einmal zu schicken – auch PDFs über 20 MB.
 
 /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
 
@@ -153,5 +154,11 @@ no_note_toast = "Wird ohne Notiz gesendet."
 # The reminder, a reply to the question; also `file_name`, `pages` and `remaining`, the time
 # left until the post without a note, in German ("6 Stunden").
 note_reminder = "Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."
-# The answer to an answer that comes too late: the question was answered, or timed out, before.
+# The answer to an answer that comes too late: the file was already posted.
 note_too_late = "Diese Datei wurde schon gesendet."
+# The answer to an answer that comes after the first one while the post is not out yet (it
+# failed and waits for its retry): the post is tried again at once, with the first answer's note.
+note_retry = "Der Beitrag ist noch nicht raus – ich versuche es jetzt noch einmal."
+# The answer to /ingest as a reply to one of the bot's messages about a file (a question, a
+# reminder, a post) when the file is no longer in the folder.
+file_gone = "Die Datei ist nicht mehr im Ordner."
