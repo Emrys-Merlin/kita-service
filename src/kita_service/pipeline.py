@@ -24,10 +24,21 @@ from datetime import datetime
 from pathlib import Path
 
 from kita_service.clock import Clock, IsoWeek
-from kita_service.config import Config
+from kita_service.config import Config, PdfTooLarge
 from kita_service.errors import FailedStep, failing_step
 from kita_service.message import MESSAGE_FILE, render_message
-from kita_service.post import Step, check_post, describe_plan, plan_post, send_step, step_keys
+from kita_service.post import (
+    DOCUMENT_MAX_BYTES,
+    Kind,
+    Step,
+    check_post,
+    describe_plan,
+    format_size,
+    plan_post,
+    send_step,
+    skip_large_document,
+    step_keys,
+)
 from kita_service.render import PageRenderer, clear_pages
 from kita_service.source import (
     RemoteFile,
@@ -39,7 +50,7 @@ from kita_service.source import (
 from kita_service.stamp import stamp_pages
 from kita_service.store import Post, PostSource, SeenOutcome, Store
 from kita_service.telegram import TelegramClient
-from kita_service.templates import template_values
+from kita_service.templates import check_text, template_values, time_values
 
 PLAN_FILE = "plan.txt"
 
@@ -283,7 +294,33 @@ def prepare(p: Pipeline, pdf: Path, out: Path, *, note: str = "") -> list[Step]:
                 config.render.jpeg_quality,
             )
         p.echo(f"{p.prefix}stamped {len(stamped)} page(s)")
-    return plan_post(pages, pdf, message, config.telegram.send_pdf)
+    steps = plan_post(pages, pdf, message, config.telegram.send_pdf)
+    if config.telegram.pdf_too_large is PdfTooLarge.SKIP:
+        with failing_step(FailedStep.MESSAGE):
+            steps = skip_large_document(steps, lambda path: _pdf_too_large_notice(p, path, now))
+        for step in steps:
+            if step.kind is Kind.PDF_TOO_LARGE:
+                size = format_size(pdf.stat().st_size)
+                limit = format_size(DOCUMENT_MAX_BYTES)
+                logger.warning(
+                    "%s is %s, over Telegram's %s limit for documents: posting without the PDF",
+                    pdf.name,
+                    size,
+                    limit,
+                )
+                p.echo(f"{p.prefix}{pdf.name} is {size}, over the {limit} limit: post without it")
+    return steps
+
+
+def _pdf_too_large_notice(p: Pipeline, pdf: Path, now: datetime) -> str:
+    """The text of `notices.pdf_too_large` for `pdf`; empty: no notice."""
+    template = p.config.notices.pdf_too_large
+    values = time_values(now, p.config.timezone) | {
+        "file_name": pdf.stem,
+        "size": format_size(pdf.stat().st_size),
+        "limit": format_size(DOCUMENT_MAX_BYTES),
+    }
+    return check_text(template.render(values), template.where)
 
 
 def echo_text(echo: Echo, label: str, text: str) -> None:

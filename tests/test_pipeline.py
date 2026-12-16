@@ -14,6 +14,7 @@ from kita_service.clock import FixedClock, IsoWeek
 from kita_service.config import parse_config
 from kita_service.errors import FailedStep, StepFailed
 from kita_service.pipeline import FoundFile, Pipeline, check, find_new_files, post_file
+from kita_service.source import RemoteFile
 from kita_service.store import PostSource, SeenOutcome, Store
 from kita_service.telegram import FakeTelegramClient, TelegramError
 from kita_service.telegram.client import Button
@@ -464,3 +465,150 @@ def test_check_result(workdir: Path) -> None:
         again = check(p, source, workdir / "work", workdir / "out")
         assert again.posted == []
         assert [f.name for f in again.seen] == ["seen.pdf", "new.pdf"]
+
+
+BIG = 60_000_000
+"""Over Telegram's 50 MB document limit; written as a sparse file."""
+BIG_NOTICE = (
+    "big ist 60.0 MB groß – Telegram erlaubt höchstens 50.0 MB. "
+    "Der Beitrag wurde ohne PDF gesendet."
+)
+
+
+class BigSource(FakeSource):
+    """Copies every file as a sparse file of `BIG` bytes (its data, then zeros)."""
+
+    def copy(self, remote_file: RemoteFile, dest_dir: Path) -> Path:
+        local = super().copy(remote_file, dest_dir)
+        with local.open("r+b") as f:
+            f.truncate(BIG)
+        return local
+
+
+class FailNotice(FakeTelegramClient):
+    """Fails the first `sendMessage` of the notice for a PDF over the limit."""
+
+    failed = False
+
+    def send_message(self, chat_id: str, text: str, reply_to: int | None = None) -> int:
+        if text.startswith("big ist") and not self.failed:
+            self.failed = True
+            raise TelegramError("sendMessage", "Bad Gateway", 502)
+        return super().send_message(chat_id, text, reply_to)
+
+
+def big_source() -> BigSource:
+    source = BigSource()
+    source.add("big.pdf", NOW - timedelta(days=1), b"%PDF big")
+    return source
+
+
+def big_sha() -> str:
+    return sha(b"%PDF big" + b"\0" * (BIG - len(b"%PDF big")))
+
+
+def test_pdf_too_large_skipped(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    telegram = FakeTelegramClient()
+    assert once(workdir, big_source(), telegram) == 0
+    assert [(c.method, c.caption, c.text) for c in telegram.calls] == [
+        ("sendMediaGroup", "KW 51/2026", None),
+        ("sendMessage", None, BIG_NOTICE),
+    ]
+    assert "big.pdf is 60.0 MB, over the 50.0 MB limit: post without it" in capsys.readouterr().out
+    with store(workdir) as s:
+        (post,) = s.posts()
+        assert post.completed
+        steps = s.sent_steps(post.id)
+        assert list(steps) == ["album:1", "notice:pdf_too_large"]
+        assert steps["notice:pdf_too_large"].message_ids == (3,)
+    # Never twice: a second run sends nothing, --force sends the post and the notice again.
+    assert once(workdir, big_source(), telegram) == 0
+    assert len(telegram.calls) == 2
+    assert once(workdir, big_source(), telegram, "--force") == 0
+    assert [c.method for c in telegram.calls[2:]] == ["sendMediaGroup", "sendMessage"]
+
+
+def test_pdf_too_large_empty_notice(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text('[notices]\npdf_too_large = ""\n')
+    telegram = FakeTelegramClient()
+    assert once(workdir, big_source(), telegram) == 0
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup"]
+    assert (
+        "WARNING kita_service.pipeline: big.pdf is 60.0 MB, over Telegram's 50.0 MB limit"
+        in capsys.readouterr().out
+    )
+    with store(workdir) as s:
+        (post,) = s.posts()
+        assert post.completed
+        assert s.sent_steps(post.id)["notice:pdf_too_large"].message_ids == ()
+
+
+def test_pdf_too_large_fail(workdir: Path) -> None:
+    (workdir / "config.toml").write_text('[telegram]\npdf_too_large = "fail"\n')
+    telegram = FakeTelegramClient()
+    assert once(workdir, big_source(), telegram) == 1
+    (error,) = error_messages(telegram)
+    assert (
+        "send failed — cannot send the post: big.pdf is 60.0 MB, documents may have at most 50.0 MB"
+        in error
+    )
+    assert sent_files(telegram) == []
+    with store(workdir) as s:
+        assert s.posts() == []
+
+
+def test_post_failed_with_old_error_completes(workdir: Path) -> None:
+    """A post that failed on the oversized PDF (as before `pdf_too_large`) goes out at the next
+    attempt, without the PDF and without a manual step."""
+    (workdir / "config.toml").write_text('[telegram]\npdf_too_large = "fail"\n')
+    source = big_source()
+    telegram = FakeTelegramClient()
+    assert once(workdir, source, telegram) == 1
+    (workdir / "config.toml").write_text(EXAMPLE)
+    assert once(workdir, source, telegram) == 0
+    assert [(c.method, c.text) for c in telegram.calls[1:]] == [
+        ("sendMediaGroup", None),
+        ("sendMessage", BIG_NOTICE),
+    ]
+    with store(workdir) as s:
+        (post,) = s.posts()
+        assert post.sha256 == big_sha()
+        assert post.completed
+        seen = s.seen_file(next(iter(source.files)))
+        assert seen is not None
+        assert seen.outcome is SeenOutcome.POSTED
+
+
+def test_pdf_too_large_resumed(workdir: Path) -> None:
+    source = big_source()
+    telegram = FailNotice()
+    assert once(workdir, source, telegram) == 1
+    assert [c.method for c in telegram.calls] == ["sendMediaGroup", "sendMessage"]
+    assert "send failed" in (telegram.calls[1].text or "")
+    with store(workdir) as s:
+        post = s.incomplete_post(big_sha())
+        assert post is not None
+        assert list(s.sent_steps(post.id)) == ["album:1"]
+    assert once(workdir, source, telegram) == 0
+    assert [(c.method, c.text) for c in telegram.calls[2:]] == [("sendMessage", BIG_NOTICE)]
+    with store(workdir) as s:
+        (post,) = s.posts()
+        assert post.completed
+        assert list(s.sent_steps(post.id)) == ["album:1", "notice:pdf_too_large"]
+
+
+def test_pdf_too_large_dry_run(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    telegram = FakeTelegramClient()
+    assert once(workdir, big_source(), telegram, "--dry-run") == 0
+    assert telegram.calls == []
+    assert not (workdir / "state.db").exists()
+    plan = (workdir / "out" / "big" / "plan.txt").read_text()
+    assert plan == (
+        "album 1: pages 1-2, with caption\n"
+        "document: skipped, big.pdf is 60.0 MB, over the 50.0 MB limit\n"
+        "notice:\n"
+        f"  {BIG_NOTICE}\n"
+        "caption:\n"
+        "  KW 51/2026\n"
+    )
+    assert "Dry run: big.pdf is 60.0 MB, over the 50.0 MB limit" in capsys.readouterr().out

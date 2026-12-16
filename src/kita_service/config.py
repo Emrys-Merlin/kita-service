@@ -10,6 +10,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import time, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -27,6 +28,7 @@ from kita_service.templates import (
     NOTE_QUESTION_VARIABLES,
     NOTE_REMINDER_VARIABLES,
     NOTICE_VARIABLES,
+    PDF_TOO_LARGE_VARIABLES,
     STAMP_VARIABLES,
     Template,
     TemplateRenderError,
@@ -53,6 +55,10 @@ STAMP_FONT_SIZE_RANGE = (0.005, 0.5)
 STAMP_MARGIN_RANGE = (0.0, 0.25)
 DEFAULT_ERROR_TEMPLATE = "⚠️ kita-service: {{ step }} failed — {{ error }}"
 DEFAULT_NOTHING_NEW = "Diese Woche keine neue PDF gefunden."
+DEFAULT_PDF_TOO_LARGE = (
+    "{{ file_name }} ist {{ size }} groß – Telegram erlaubt höchstens {{ limit }}. "
+    "Der Beitrag wurde ohne PDF gesendet."
+)
 DEFAULT_INGEST_NAME = "{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"
 DEFAULT_BOT_HELP = "\n".join(
     [
@@ -192,11 +198,17 @@ def _default_nothing_new() -> Template:
     return compile_template(DEFAULT_NOTHING_NEW, NOTICE_VARIABLES, "notices.nothing_new")
 
 
+def _default_pdf_too_large() -> Template:
+    return compile_template(DEFAULT_PDF_TOO_LARGE, PDF_TOO_LARGE_VARIABLES, "notices.pdf_too_large")
+
+
 @dataclass(frozen=True)
 class NoticesConfig:
     """Short notices to the chat that are not errors."""
 
     nothing_new: Template = field(default_factory=_default_nothing_new)
+    pdf_too_large: Template = field(default_factory=_default_pdf_too_large)
+    """Sent after a post whose PDF was left out for being over Telegram's document limit."""
 
 
 def _default_ingest_name() -> Template:
@@ -211,11 +223,21 @@ class IngestConfig:
     """The file name it is uploaded under; a counter is added on a clash."""
 
 
+class PdfTooLarge(StrEnum):
+    """What a post does with a PDF over Telegram's document limit."""
+
+    SKIP = "skip"
+    """Send the post without the PDF, then the notice `notices.pdf_too_large`."""
+    FAIL = "fail"
+    """Send nothing; the post fails (and is retried) like any other failed send."""
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     """What a post contains besides the page images."""
 
     send_pdf: bool = True
+    pdf_too_large: PdfTooLarge = PdfTooLarge.SKIP
 
 
 @dataclass(frozen=True)
@@ -398,16 +420,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
                 timezone,
             )
         ),
-        notices=NoticesConfig(
-            nothing_new=_text_template(
-                _table(data.get("notices"), "notices"),
-                "nothing_new",
-                DEFAULT_NOTHING_NEW,
-                NOTICE_VARIABLES,
-                "notices",
-                timezone,
-            )
-        ),
+        notices=_notices(_table(data.get("notices"), "notices"), timezone),
         schedule=_schedule(_table(data.get("schedule"), "schedule")),
         ingest=_ingest(_table(data.get("ingest"), "ingest"), timezone),
         bot=_bot(_table(data.get("bot"), "bot"), timezone),
@@ -482,6 +495,30 @@ def _ingest(table: Mapping[str, Any], timezone: ZoneInfo) -> IngestConfig:
     return IngestConfig(name=name)
 
 
+def _notices(table: Mapping[str, Any], timezone: ZoneInfo) -> NoticesConfig:
+    _reject_unknown(table, {"nothing_new", "pdf_too_large"}, "notices")
+    return NoticesConfig(
+        nothing_new=_text_template(
+            table,
+            "nothing_new",
+            DEFAULT_NOTHING_NEW,
+            NOTICE_VARIABLES,
+            "notices",
+            timezone,
+            only_key=False,
+        ),
+        pdf_too_large=_text_template(
+            table,
+            "pdf_too_large",
+            DEFAULT_PDF_TOO_LARGE,
+            PDF_TOO_LARGE_VARIABLES,
+            "notices",
+            timezone,
+            only_key=False,
+        ),
+    )
+
+
 def _text_template(
     table: Mapping[str, Any],
     key: str,
@@ -489,9 +526,15 @@ def _text_template(
     allowed: frozenset[str],
     where: str,
     timezone: ZoneInfo,
+    *,
+    only_key: bool = True,
 ) -> Template:
-    """The template of a text message at `where.key`, checked with the example values."""
-    _reject_unknown(table, {key}, where)
+    """The template of a text message at `where.key`, checked with the example values.
+
+    `only_key`: `key` is the table's only allowed key.
+    """
+    if only_key:
+        _reject_unknown(table, {key}, where)
     template = compile_template(table.get(key, default), allowed, f"{where}.{key}")
     try:
         check_text(template.render(example_values(timezone)), template.where)
@@ -728,11 +771,18 @@ def _fraction(raw: object, where: str, low: float, high: float) -> float:
 
 
 def _telegram(table: Mapping[str, Any]) -> TelegramConfig:
-    _reject_unknown(table, {"send_pdf"}, "telegram")
-    send_pdf = table.get("send_pdf", TelegramConfig().send_pdf)
+    _reject_unknown(table, {"send_pdf", "pdf_too_large"}, "telegram")
+    defaults = TelegramConfig()
+    send_pdf = table.get("send_pdf", defaults.send_pdf)
     if not isinstance(send_pdf, bool):
         raise ConfigError(f"telegram.send_pdf: must be true or false, got {send_pdf!r}")
-    return TelegramConfig(send_pdf=send_pdf)
+    pdf_too_large = table.get("pdf_too_large", defaults.pdf_too_large.value)
+    allowed = [member.value for member in PdfTooLarge]
+    if not isinstance(pdf_too_large, str) or pdf_too_large not in allowed:
+        raise ConfigError(
+            f"telegram.pdf_too_large: must be one of {', '.join(allowed)}; got {pdf_too_large!r}"
+        )
+    return TelegramConfig(send_pdf=send_pdf, pdf_too_large=PdfTooLarge(pdf_too_large))
 
 
 def _int_in_range(raw: object, where: str, low: int, high: int) -> int:
@@ -842,6 +892,7 @@ __all__ = [
     "IngestConfig",
     "MessageConfig",
     "NoticesConfig",
+    "PdfTooLarge",
     "RcloneLocation",
     "RenderConfig",
     "ScheduleConfig",

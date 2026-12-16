@@ -119,7 +119,9 @@ The post could not be sent to Telegram, or could not be recorded.
 
 - `cannot send the post: …`: a page or the PDF breaks one of
   [Telegram's limits](../../reference/configuration.md#telegram-calls); nothing of this post was
-  sent. Lower `render.dpi`, or turn `telegram.send_pdf` off for a PDF over 50 MB.
+  sent. Lower `render.dpi` for a page that is too large. A PDF over 50 MB only fails the post
+  with [`telegram.pdf_too_large`](../../reference/configuration.md#pdf-over-the-limit) set to
+  `"fail"`; with `"skip"` (the default) the post goes out without it.
 - `telegram METHOD failed 429: Too Many Requests (retry after N s)`: Telegram's rate limit; the
   next attempt goes through.
 - `telegram METHOD failed 401` or `404`: the bot token is wrong or the bot was deleted; check

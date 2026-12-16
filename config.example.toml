@@ -50,6 +50,10 @@ background = "#ffffffcc"
 [telegram]
 # Send the original PDF as a document after the page images.
 send_pdf = true
+# What to do with a PDF over Telegram's 50 MB limit for documents a bot sends. "skip": send the
+# post without the PDF (page images and message as usual), then notices.pdf_too_large below.
+# "fail": send nothing; the post fails like any other failed send and is tried again later.
+pdf_too_large = "skip"
 
 [ingest]
 # The file name a PDF sent in with /ingest (or `kita-service ingest`) is uploaded under, directly
@@ -71,6 +75,11 @@ template = "⚠️ kita-service: {{ step }} failed — {{ error }}"
 # /ingest) was posted that week. Not an error. A Jinja2 template with the time variables
 # (`date`, `iso_week`, `iso_year`, …). An empty text sends no notice.
 nothing_new = "Diese Woche keine neue PDF gefunden."
+# Sent after a post whose PDF was left out for being over Telegram's limit (telegram.pdf_too_large
+# = "skip"), as a separate message, so the post itself stays clean. A Jinja2 template with the
+# time variables, `file_name` (without extension), `size` ("557.0 MB") and `limit` ("50.0 MB").
+# An empty text sends no notice (the left-out PDF is still logged).
+pdf_too_large = "{{ file_name }} ist {{ size }} groß – Telegram erlaubt höchstens {{ limit }}. Der Beitrag wurde ohne PDF gesendet."
 
 [schedule]
 # When `kita-service run` does the weekly folder check: on this weekday ("monday" … "sunday") at

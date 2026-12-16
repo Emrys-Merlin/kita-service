@@ -21,6 +21,7 @@ from kita_service.config import (
     BOT_TEXTS,
     Config,
     ConfigError,
+    PdfTooLarge,
     config_path,
     db_path,
     format_duration,
@@ -37,7 +38,7 @@ from kita_service.ingest import run_ingest, target_name
 from kita_service.message import render_message
 from kita_service.notify import Notifier, report_failure, run_succeeded
 from kita_service.pipeline import FoundFile, Pipeline, check, echo_text, post_file
-from kita_service.post import PostError
+from kita_service.post import DOCUMENT_MAX_BYTES, PostError, format_size
 from kita_service.redaction import install_log_redaction, redact
 from kita_service.render import PageRenderer, PdftoppmRenderer, RenderError
 from kita_service.schedule import next_slot
@@ -487,9 +488,10 @@ def _message_preview(config: Config, clock: Clock) -> str:
 
 
 def _text_previews(config: Config, clock: Clock) -> None:
-    """The error message and the notice, rendered now with the example values."""
+    """The error message and the notices, rendered now with the example values."""
     _echo_preview("errors.template", config.errors.template, config, clock)
     _echo_preview("notices.nothing_new", config.notices.nothing_new, config, clock)
+    _echo_preview("notices.pdf_too_large", config.notices.pdf_too_large, config, clock)
 
 
 def _echo_preview(key: str, template: Template, config: Config, clock: Clock) -> None:
@@ -607,7 +609,15 @@ def _max_age_warning(config: Config) -> str | None:
 
 def _telegram_line(config: Config, environ: Mapping[str, str]) -> str:
     """What a post contains and whether the bot settings are complete; never the token."""
-    contents = "page images, then the PDF" if config.telegram.send_pdf else "page images only"
+    contents = "page images only"
+    if config.telegram.send_pdf:
+        limit = format_size(DOCUMENT_MAX_BYTES)
+        over = (
+            "left out if over"
+            if config.telegram.pdf_too_large is PdfTooLarge.SKIP
+            else "nothing sent if it is over"
+        )
+        contents = f"page images, then the PDF ({over} {limit})"
     try:
         telegram_settings(environ)
         state = "bot and chat set"

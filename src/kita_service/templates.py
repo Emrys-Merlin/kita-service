@@ -10,7 +10,9 @@ name an ingested PDF is uploaded under the time variables, `original_name` and `
 (`INGEST_NAME_VARIABLES`); the bot's answers the time variables (`BOT_VARIABLES`), the question
 for a note also `file_name` and `pages` (`NOTE_QUESTION_VARIABLES`), its reminder also
 `remaining` (`NOTE_REMINDER_VARIABLES`), and the answer to a `/check` that asked about files
-`count` (`CHECK_ASKED_VARIABLES`). The table is documented in `docs/reference/templates.md`.
+`count` (`CHECK_ASKED_VARIABLES`); the notice for a PDF left out of a post because it is over
+Telegram's document limit the time variables, `file_name`, `size` and `limit`
+(`PDF_TOO_LARGE_VARIABLES`). The table is documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
@@ -51,6 +53,9 @@ VARIABLES: Mapping[str, str] = {
     "remaining": "time left until the file is posted without a note, German text (6 Stunden); "
     "bot.note_reminder only",
     "count": "number of new files the check asked about (int); bot.check_asked only",
+    "size": "the PDF's size, formatted (557.0 MB); notices.pdf_too_large only",
+    "limit": "Telegram's size limit for a document, formatted (50.0 MB); "
+    "notices.pdf_too_large only",
 }
 
 # Realistic values for previews and the load-time length check. The fixed moment has a
@@ -67,6 +72,8 @@ EXAMPLE_EXT = ".pdf"
 DEFAULT_EXT = ".pdf"
 EXAMPLE_REMAINING = "6 Stunden"
 EXAMPLE_COUNT = 2
+EXAMPLE_SIZE = "557.0 MB"
+EXAMPLE_LIMIT = "50.0 MB"
 
 TIME_VARIABLES: frozenset[str] = frozenset(
     {"date", "now", "iso_week", "iso_year", "year", "month", "day"}
@@ -84,6 +91,7 @@ BOT_VARIABLES: frozenset[str] = TIME_VARIABLES
 NOTE_QUESTION_VARIABLES: frozenset[str] = TIME_VARIABLES | {"file_name", "pages"}
 NOTE_REMINDER_VARIABLES: frozenset[str] = NOTE_QUESTION_VARIABLES | {"remaining"}
 CHECK_ASKED_VARIABLES: frozenset[str] = TIME_VARIABLES | {"count"}
+PDF_TOO_LARGE_VARIABLES: frozenset[str] = TIME_VARIABLES | {"file_name", "size", "limit"}
 
 
 class TemplateRenderError(Exception):
@@ -174,6 +182,8 @@ def example_values(timezone: ZoneInfo, now: datetime | None = None) -> dict[str,
         "ext": EXAMPLE_EXT,
         "remaining": EXAMPLE_REMAINING,
         "count": EXAMPLE_COUNT,
+        "size": EXAMPLE_SIZE,
+        "limit": EXAMPLE_LIMIT,
     }
 
 
@@ -253,12 +263,14 @@ __all__ = [
     "EXAMPLE_ERROR",
     "EXAMPLE_EXT",
     "EXAMPLE_FILE_NAME",
+    "EXAMPLE_LIMIT",
     "EXAMPLE_MOMENT",
     "EXAMPLE_NOTE",
     "EXAMPLE_ORIGINAL_NAME",
     "EXAMPLE_PAGE",
     "EXAMPLE_PAGES",
     "EXAMPLE_REMAINING",
+    "EXAMPLE_SIZE",
     "EXAMPLE_STEP",
     "FILE_VARIABLES",
     "INGEST_NAME_VARIABLES",
@@ -267,6 +279,7 @@ __all__ = [
     "NOTE_QUESTION_VARIABLES",
     "NOTE_REMINDER_VARIABLES",
     "NOTICE_VARIABLES",
+    "PDF_TOO_LARGE_VARIABLES",
     "STAMP_ONLY",
     "STAMP_VARIABLES",
     "TEXT_LIMIT",

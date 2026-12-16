@@ -11,6 +11,7 @@ so they can change without a release:
 | [`stamp.text`](configuration.md#stamp) | The text drawn onto the page images. | the shared variables, `page` and `caption` |
 | [`errors.template`](configuration.md#errors) | The message sent to the chat when a step fails. | the [time variables](#variables), `step` and `error` |
 | [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
+| [`notices.pdf_too_large`](configuration.md#pdf-over-the-limit) | The notice after a post sent without its PDF (over Telegram's limit). | the [time variables](#variables), `file_name`, `size` and `limit` |
 | [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
 | [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`, `bot.check_started`, `bot.check_nothing_new`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
 | [`bot.check_asked`](configuration.md#bot) | The answer to a `/check` that asked for notes. | the [time variables](#variables) and `count` |
@@ -59,7 +60,7 @@ a configuration error (exit code 2) that names the key, for example `message.tem
 - it uses a variable that this template does not allow (a typo such as `{{ datum }}`), or
 - rendering it with the [example values](#variables) fails, or gives a text longer than the
   template allows: 1024 characters for `message.template` and `bot.note_question`, 200 for
-  `bot.no_note_toast`, 4096 for `errors.template`, `notices.nothing_new` and the other `bot.*`
+  `bot.no_note_toast`, 4096 for `errors.template`, `notices.nothing_new`, `notices.pdf_too_large` and the other `bot.*`
   texts; `ingest.name` must give a plain file name (not empty, no `/`, not `.` or `..`);
   `bot.note_question` and `bot.no_note_button` must not be empty.
 
@@ -128,6 +129,15 @@ files (`bot.check_asked`) gets `count`:
 |---|---|---|---|
 | `remaining` | text | The time left until the file is posted without a note, in German, rounded to a quarter of an hour (to the minute below one hour). | `6 Stunden` |
 | `count` | number | How many new files the `/check` asked about. | `2` |
+
+The notice for a PDF left out of a post
+([`notices.pdf_too_large`](configuration.md#pdf-over-the-limit)) gets `file_name` (as above) and
+two of its own:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `size` | text | The PDF's size in MB (1,000,000 bytes), one decimal. | `557.0 MB` |
+| `limit` | text | Telegram's limit for a document a bot sends, the same way. | `50.0 MB` |
 
 `iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
 `now.isocalendar().week`, `now.month` or `now.day`.
