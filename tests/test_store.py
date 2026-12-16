@@ -72,7 +72,7 @@ def test_migrates_version_1(tmp_path: Path) -> None:
     )
     conn.close()
     with Store(db) as store:
-        assert store.schema_version == SCHEMA_VERSION == 7
+        assert store.schema_version == SCHEMA_VERSION == 8
         assert [post.file_name for post in store.posts()] == ["a.pdf"]
         assert store.error_notifications() == []
 
@@ -319,3 +319,65 @@ def test_telegram_updates() -> None:
         assert store.last_update_id() == 9
         rows = store._conn.execute("SELECT update_id, handled_at FROM telegram_updates").fetchall()
         assert rows == [(7, T0.isoformat()), (9, T0.isoformat())]
+
+
+def test_migrates_version_7_keeps_pending_notes(tmp_path: Path) -> None:
+    """A database of schema version 7 gets `pending_notes.reminder_message_id`; its pending
+    notes stay, and an old reminder has no message id."""
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db, autocommit=True)
+    conn.executescript(f"BEGIN; {'; '.join(_MIGRATIONS[:7])}; PRAGMA user_version = 7; COMMIT;")
+    conn.execute(
+        "INSERT INTO pending_notes (sha256, remote_path, local_path, created_at,"
+        " question_message_id, asked_at, reminded_at) VALUES (?, 'a.pdf', '/w/a.pdf', ?, 5, ?, ?)",
+        (SHA, T0.isoformat(), T0.isoformat(), T0.isoformat()),
+    )
+    conn.close()
+    with Store(db) as store:
+        assert store.schema_version == SCHEMA_VERSION == 8
+        (note,) = store.open_pending_notes()
+        assert (note.question_message_id, note.reminded_at, note.reminder_message_id) == (
+            5,
+            T0,
+            None,
+        )
+        assert store.file_of_message(5) == SHA
+        store.record_reminder(note.id, T0, 6)
+        assert store.file_of_message(6) == SHA
+
+
+def test_file_of_message() -> None:
+    other = "b" * 64
+    with Store(":memory:") as store:
+        note = store.create_pending_note(SHA, "a.pdf", "/w/a.pdf", T0)
+        store.record_question(note.id, 10, 2, T0)
+        store.record_reminder(note.id, T0, 11)
+        post = store.start_post(
+            sha256=other, file_name="b.pdf", source=PostSource.CHECK, week=WEEK, started_at=T0
+        )
+        store.record_step(post.id, "album:1", [20, 21, 22], T0)
+        store.record_step(post.id, "notice:pdf_too_large", [23], T0)
+        assert [store.file_of_message(i) for i in (10, 11, 20, 21, 22, 23)] == [
+            SHA,
+            SHA,
+            other,
+            other,
+            other,
+            other,
+        ]
+        for unknown in (2, 12, 24, 220):
+            assert store.file_of_message(unknown) is None
+        by_message = store.post_by_message(21)
+        assert by_message is not None
+        assert by_message.id == post.id
+
+
+def test_remote_paths_newest_first_without_repeats() -> None:
+    with Store(":memory:") as store:
+        assert store.remote_paths(SHA) == []
+        store.record_seen(remote("old.pdf"), SHA, SeenOutcome.POSTED, T0)
+        store.record_upload(SHA, "2026-KW51_a.pdf", T0 + timedelta(hours=1))
+        store.create_pending_note(SHA, "old.pdf", "/w/old.pdf", T0 + timedelta(hours=2))
+        store.create_pending_note(SHA, None, "/w/x.pdf", T0 + timedelta(hours=3))
+        store.record_seen(remote("other.pdf"), "c" * 64, SeenOutcome.POSTED, T0)
+        assert store.remote_paths(SHA) == ["old.pdf", "2026-KW51_a.pdf"]

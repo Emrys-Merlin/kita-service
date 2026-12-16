@@ -13,11 +13,11 @@ so they can change without a release:
 | [`notices.nothing_new`](configuration.md#notices) | The notice for a week without a new PDF. | the [time variables](#variables) |
 | [`notices.pdf_too_large`](configuration.md#pdf-over-the-limit) | The notice after a post sent without its PDF (over Telegram's limit). | the [time variables](#variables), `file_name`, `size` and `limit` |
 | [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
-| [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`, `bot.check_started`, `bot.check_nothing_new`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
+| [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`, `bot.resend_received`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
 | [`bot.check_asked`](configuration.md#bot) | The answer to a `/check` that asked for notes. | the [time variables](#variables) and `count` |
 | [`bot.note_question`](configuration.md#questions-for-a-note) | The caption of the question for a note. | the [time variables](#variables), `file_name` and `pages` |
 | [`bot.note_reminder`](configuration.md#questions-for-a-note) | The reminder to an unanswered question. | the [time variables](#variables), `file_name`, `pages` and `remaining` |
-| [`bot.no_note_button`, `bot.no_note_toast`, `bot.note_too_late`](configuration.md#questions-for-a-note) | The question's button, the notice after a tap, the answer to a late answer. | the [time variables](#variables) |
+| [`bot.no_note_button`, `bot.no_note_toast`, `bot.note_too_late`, `bot.note_retry`](configuration.md#questions-for-a-note) | The question's button, the notice after a tap, the answers to a late answer. | the [time variables](#variables) |
 
 Each template allows its own set of variables, drawn from the one table [below](#variables); a
 variable outside a template's set is a configuration error.

@@ -146,7 +146,7 @@ class Notes:
         assert p.client is not None, "the dry run never asks"
         try:
             local = Path(note.local_path)
-            steps = prepare(p, local, self._pages(note))
+            steps = prepare(p, local, self.pages_folder(note))
             pages = [f for step in steps if step.kind is not Kind.DOCUMENT for f in step.files]
             now = p.clock.now()
             with failing_step(FailedStep.MESSAGE):
@@ -163,7 +163,7 @@ class Notes:
                 )
                 self.store.record_question(note.id, message_id, len(pages), p.clock.now())
         except StepFailed:
-            self._failed(note)
+            self.record_failure(note)
             raise
         p.echo(f"Asked for a note on {local.name} (question {message_id})")
         logger.info("asked for a note on %s (sha256 %s)", local.name, note.sha256)
@@ -181,6 +181,22 @@ class Notes:
         if accepted:
             logger.info("pending note %d answered: %s", note_id, outcome)
         return Answer(self._reload(pending), accepted)
+
+    def retry(self, note_id: int, reply_to: int | None = None) -> PendingNote | None:
+        """A late answer to an answered question whose post is not out (it failed, say): send
+        `bot.note_retry` as a reply to `reply_to` (the late answer) and post now, with the note of
+        the first answer, without waiting for `[schedule] retry_interval`.
+
+        A failure is reported like any other (not as a reply, so the week's error dedup applies)
+        and retried by the tick job after `retry_interval` as before. The pending note, or None
+        if unknown; nothing is done for one that is posted or not answered.
+        """
+        pending = self.store.pending_note(note_id)
+        if pending is None or pending.done or not pending.answered:
+            return pending
+        logger.info("pending note %d: a late answer, posting now", note_id)
+        self.send_text("note_retry", reply_to)
+        return self.finish(note_id, reply=False)
 
     def finish(self, note_id: int, *, reply: bool = True) -> PendingNote | None:
         """Remove the question's button and post the answered file with its note.
@@ -204,9 +220,9 @@ class Notes:
         local = Path(pending.local_path)
         file = FoundFile(local, pending.sha256)
         try:
-            result = post_file(p, file, self._pages(pending), note=pending.note or "")
+            result = post_file(p, file, self.pages_folder(pending), note=pending.note or "")
         except StepFailed as failure:
-            self._failed(pending)
+            self.record_failure(pending)
             report_failure(self.notifier, failure, reply_to=question if reply else None)
             return self._reload(pending)
         assert result.post is not None
@@ -285,14 +301,15 @@ class Notes:
                     pages=pending.pages or 0,
                 ) | {"remaining": german_duration(remaining)}
                 text = config.bot.note_reminder.render(values)
+            message_id = None
             if text:
                 with failing_step(FailedStep.SEND):
-                    p.client.send_message(p.chat_id, text, question)
+                    message_id = p.client.send_message(p.chat_id, text, question)
         except StepFailed as failure:
-            self._failed(pending)
+            self.record_failure(pending)
             report_failure(self.notifier, failure, reply_to=question if reply else None)
             return
-        self.store.record_reminder(pending.id, now)
+        self.store.record_reminder(pending.id, now, message_id)
         logger.info("pending note %d: reminder sent", pending.id)
 
     def send_text(self, key: str, reply_to: int | None) -> None:
@@ -309,10 +326,10 @@ class Notes:
 
     # --- helpers ------------------------------------------------------------------------------
 
-    def _pages(self, pending: PendingNote) -> Path:
+    def pages_folder(self, pending: PendingNote) -> Path:
         return self.out / NOTES / pending.sha256
 
-    def _failed(self, pending: PendingNote) -> None:
+    def record_failure(self, pending: PendingNote) -> None:
         try:
             self.store.record_note_failure(pending.id, self.pipeline.clock.now())
         except Exception:

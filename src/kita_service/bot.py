@@ -25,7 +25,10 @@ answer either.
   one of the bot's messages, for example); the first that returns True has handled it.
 
 `/ingest` downloads the PDF to `KITA_WORK_DIR` and runs `kita_service.ingest.run_ingest` under
-the service's pipeline lock, so an ingest and the weekly check never run at the same time.
+the service's pipeline lock, so an ingest and the weekly check never run at the same time. As a
+reply to one of the bot's own messages about a file (a question for a note, its reminder, a
+message of a post) it posts that file again from the folder instead (`kita_service.resend`):
+nothing is downloaded or uploaded.
 `/check` answers `check_started` at once, then runs the folder check now (`Service.check_now`),
 under the same lock; it is not the week's scheduled check. What it answers after the check is
 decided by `check_answer`.
@@ -34,7 +37,8 @@ decided by `check_answer`.
 (`Service.ask_for_notes`): the folder check then asks about each new file (`kita_service.notes`).
 A text reply to a question is the note (a message handler); a tap on its button is "no note"
 (the `callback_query` handler). Either is recorded, then the file is posted under the lock. A
-second answer gets `[bot] note_too_late`.
+second answer gets `[bot] note_too_late` once the file is posted; while its post is not out (it
+failed), it gets `[bot] note_retry` and the post is tried again at once (`Notes.retry`).
 
 **Threads.** The bot calls Telegram through its own client (the CLI gives it a `BotApiClient` of
 its own), one request at a time, each in a daemon thread: a long poll in flight never delays the
@@ -58,6 +62,7 @@ from kita_service.ingest import run_ingest
 from kita_service.notes import Notes, parse_callback_data
 from kita_service.notify import report_failure
 from kita_service.pipeline import CheckResult
+from kita_service.resend import resend
 from kita_service.service import Service
 from kita_service.store import NoteOutcome
 from kita_service.telegram import Document, Message, TelegramClient, TelegramError, Update
@@ -361,11 +366,18 @@ class Bot:
         await self.answer("help", command.message.message_id)
 
     async def ingest(self, command: Command) -> None:
-        """`/ingest [force] [note]` with a PDF, or as a reply to one: upload it and post it."""
+        """`/ingest [force] [note]` with a PDF, or as a reply to one: upload it and post it. As a
+        reply to the bot's own message about a file: post that file again from the folder."""
         message = command.message
         reply_to = message.message_id
         document = message.document
         if document is None and message.reply_to is not None:
+            replied = message.reply_to.message_id
+            store = self.service.store
+            sha256 = await self.service.locked(store.file_of_message, replied)
+            if sha256 is not None:
+                await self.resend(command, sha256)
+                return
             document = message.reply_to.document
         if document is None or not is_pdf(document):
             await self.answer("not_a_pdf", reply_to)
@@ -400,6 +412,31 @@ class Bot:
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         if result.already_sent:
+            post = result.post.post
+            at = post.completed_at if post is not None else None
+            await self.answer("already_sent", reply_to, at)
+
+    async def resend(self, command: Command, sha256: str) -> None:
+        """`/ingest [force] [note]` as a reply to the bot's message about the file `sha256`: post
+        it again from the folder (`kita_service.resend`). An open question for it is closed with
+        this note; `force` is needed only for a file that was posted."""
+        reply_to = command.message.message_id
+        force, note = ingest_args(command.args)
+        logger.info("update %d: posting %s again from the folder", command.update_id, sha256)
+        await self.answer("resend_received", reply_to)
+        service = self.service
+        notes = self.notes or Notes(service.pipeline, service.notifier, service.work, service.out)
+        try:
+            result = await service.locked(
+                resend, notes, service.source, sha256, note=note, force=force, reply_to=reply_to
+            )
+        except StepFailed as failure:
+            # Reported to the chat by resend, as an answer to the command.
+            logger.info("/ingest in update %d failed: %s", command.update_id, failure.step)
+            return
+        if result.gone:
+            await self.answer("file_gone", reply_to)
+        elif result.post is not None and result.already_sent:
             post = result.post.post
             at = post.completed_at if post is not None else None
             await self.answer("already_sent", reply_to, at)
@@ -467,7 +504,9 @@ class Bot:
         reply_to: int | None,
         query_id: str | None = None,
     ) -> None:
-        """Record the answer and post the file; a second answer gets `bot.note_too_late`."""
+        """Record the answer and post the file. A second answer gets `bot.note_too_late` if the
+        file is posted; if its post is not out yet, the post is tried again now (`Notes.retry`),
+        with the first answer's note."""
         service = self.service
         result = await service.locked(notes.answer, note_id, outcome, note)
         if result.note is None:
@@ -477,7 +516,10 @@ class Bot:
         if not result.accepted:
             if query_id is not None:
                 await self._answer_query(query_id)
-            await self.answer("note_too_late", reply_to)
+            if result.note.done:
+                await self.answer("note_too_late", reply_to)
+            else:
+                await service.locked(notes.retry, note_id, reply_to)
             return
         if query_id is not None:
             await self._answer_query(query_id, "no_note_toast")

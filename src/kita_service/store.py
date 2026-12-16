@@ -20,6 +20,10 @@ The store holds
   post), with the question, the answer and the post, so a restart neither asks twice nor
   forgets the reminder and the timeout.
 
+The bot finds the file one of its own messages is about — a question for a note, its reminder, or
+any message of a post — with `file_of_message`, and where that file is in the base folder with
+`remote_paths`, so `/ingest` as a reply to such a message can post it again.
+
 Every moment is stored as ISO 8601 text in UTC, so text order is time order. The schema is
 described in `docs/reference/state-database.md`; a test keeps the two in step.
 """
@@ -170,6 +174,9 @@ class PendingNote:
     failed_at: datetime | None
     """When sending the question, the reminder or the post last failed; cleared on success."""
     post_id: int | None
+    reminder_message_id: int | None = None
+    """The reminder's message, once it is sent (empty for a reminder sent before schema 8, or
+    for an empty reminder text)."""
 
     @property
     def asked(self) -> bool:
@@ -287,6 +294,9 @@ _MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX pending_notes_sha256 ON pending_notes (sha256);
     CREATE INDEX pending_notes_question ON pending_notes (question_message_id);
+    """,
+    """
+    ALTER TABLE pending_notes ADD COLUMN reminder_message_id INTEGER;
     """,
 )
 
@@ -486,6 +496,40 @@ class Store:
         )
         return SentStep(post_id, step, ids, to_utc(at))
 
+    def post_by_message(self, message_id: int) -> Post | None:
+        """The post one of whose sent messages is `message_id` (a photo of an album, the PDF, a
+        notice), if any."""
+        row = self._conn.execute(
+            f"SELECT {_POST_COLUMNS} FROM posts WHERE id IN ("
+            " SELECT m.post_id FROM messages AS m, json_each(m.message_ids) AS j"
+            " WHERE j.value = ?) ORDER BY id DESC LIMIT 1",
+            (message_id,),
+        ).fetchone()
+        return None if row is None else _post(row)
+
+    def file_of_message(self, message_id: int) -> str | None:
+        """The SHA-256 of the file the bot's message `message_id` is about: the question for a
+        note or its reminder, or any message of a post. None for any other message."""
+        pending = self.pending_note_by_message(message_id)
+        if pending is not None:
+            return pending.sha256
+        post = self.post_by_message(message_id)
+        return None if post is None else post.sha256
+
+    def remote_paths(self, sha256: str) -> list[str]:
+        """Every path in the base folder a file with this SHA-256 was known under — asked about,
+        uploaded by an ingest, or seen by the folder check — newest first, without repeats."""
+        rows = self._conn.execute(
+            "SELECT path FROM ("
+            " SELECT remote_path AS path, created_at AS at FROM pending_notes"
+            "  WHERE sha256 = ? AND remote_path IS NOT NULL"
+            " UNION ALL SELECT path, uploaded_at FROM uploads WHERE sha256 = ?"
+            " UNION ALL SELECT path, first_seen_at FROM seen_files WHERE sha256 = ?"
+            ") ORDER BY at DESC",
+            (sha256, sha256, sha256),
+        ).fetchall()
+        return list(dict.fromkeys(path for (path,) in rows))
+
     def sent_steps(self, post_id: int) -> dict[str, SentStep]:
         """The sent steps of the post, by step key, in the order they were sent."""
         rows = self._conn.execute(
@@ -646,6 +690,13 @@ class Store:
         rows = self._pending_notes("WHERE question_message_id = ?", (message_id,))
         return rows[0] if rows else None
 
+    def pending_note_by_message(self, message_id: int) -> PendingNote | None:
+        """The pending note whose question or reminder is the message `message_id`, if any."""
+        rows = self._pending_notes(
+            "WHERE question_message_id = ? OR reminder_message_id = ?", (message_id, message_id)
+        )
+        return rows[-1] if rows else None
+
     def open_pending_note(self, sha256: str) -> PendingNote | None:
         """The pending note of the PDF with this SHA-256 that is not posted yet, if any."""
         rows = self._pending_notes("WHERE sha256 = ? AND post_id IS NULL", (sha256,))
@@ -663,10 +714,12 @@ class Store:
             (message_id, pages, _utc(at), note_id),
         )
 
-    def record_reminder(self, note_id: int, at: datetime) -> None:
+    def record_reminder(self, note_id: int, at: datetime, message_id: int | None = None) -> None:
+        """Record the reminder as sent (`message_id` None: the text was empty, nothing sent)."""
         self._conn.execute(
-            "UPDATE pending_notes SET reminded_at = ?, failed_at = NULL WHERE id = ?",
-            (_utc(at), note_id),
+            "UPDATE pending_notes SET reminded_at = ?, reminder_message_id = ?, failed_at = NULL"
+            " WHERE id = ?",
+            (_utc(at), message_id, note_id),
         )
 
     def record_answer(self, note_id: int, outcome: NoteOutcome, note: str, at: datetime) -> bool:
@@ -774,7 +827,7 @@ _POST_COLUMNS = (
 
 _NOTE_COLUMNS = (
     "id, sha256, remote_path, local_path, created_at, pages, question_message_id, asked_at,"
-    " reminded_at, answered_at, note, outcome, failed_at, post_id"
+    " reminded_at, answered_at, note, outcome, failed_at, post_id, reminder_message_id"
 )
 
 
@@ -794,6 +847,7 @@ def _pending(row: tuple) -> PendingNote:
         outcome,
         failed,
         post_id,
+        reminder,
     ) = row
     return PendingNote(
         note_id,
@@ -810,6 +864,7 @@ def _pending(row: tuple) -> PendingNote:
         None if outcome is None else NoteOutcome(outcome),
         _moment(failed),
         post_id,
+        reminder,
     )
 
 
