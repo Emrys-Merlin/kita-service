@@ -26,11 +26,6 @@ flowchart LR
   phone -. share sheet .-> album[Shared album]
 ```
 
-!!! note "Work in progress"
-    The pipeline is being built issue by issue on the
-    [MVP milestone](https://github.com/Emrys-Merlin/kita-service/milestones). Pages marked
-    "Not written yet" name the issue that fills them.
-
 ## Where to start
 
 <div class="grid cards" markdown>
