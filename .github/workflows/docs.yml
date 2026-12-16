@@ -3,9 +3,8 @@ name: Docs
 # Publishes the docs site (docs/, mkdocs.yml) to GitHub Pages from main. Unversioned: the site
 # always shows main. PRs only build it, in ci.yml.
 #
-# Off unless the repository variable DOCS_PUBLISH is "true": a Pages site is public even for a
-# private repo, and Pages on a private repo needs a paid plan. To switch it on or off, see
-# docs/how-to/develop/publish-docs.md.
+# On by default; the repository variable DOCS_PUBLISH set to "false" switches it off. Needs
+# Settings -> Pages -> Source: GitHub Actions. See docs/how-to/develop/publish-docs.md.
 on:
   push:
     branches: [main]
@@ -20,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    if: vars.DOCS_PUBLISH == 'true'
+    if: vars.DOCS_PUBLISH != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
