@@ -46,6 +46,15 @@ Telegram limits what "one post" can be:
 So a run sends the page images as albums of up to ten, with the message as the caption of the
 first image, and then the PDF as a separate document message (switchable, on by default).
 
+A bot may send documents of at most 50 MB, and a scanned PDF can be far larger. Such a PDF is
+[left out](../reference/configuration.md#pdf-over-the-limit) by default rather than failing the
+post: the post is the point, the page images carry its content, and the PDF is an extra. Failing
+would hold back the whole week's post, and every retry would fail the same way. The operator
+learns about the missing PDF from a separate notice after the post, not inside it, so the post
+that gets forwarded stays clean. The original in the folder is not touched. Shrinking an
+oversized PDF so it fits is a possible later step; the old behaviour, failing the post, stays
+available as a setting.
+
 ## Ingesting a PDF from the phone
 
 The weekly PDF rarely reaches pCloud by itself: usually it arrives on the operator's phone first,

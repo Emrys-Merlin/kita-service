@@ -36,9 +36,11 @@ names the key (for example `render.dpii`).
 | `stamp.background` | `"#ffffffcc"` | `#rrggbb` or `#rrggbbaa` | Colour of the box behind the text; `cc` is 80 % opaque. |
 | `stamp.font` | *(none)* | path of a TrueType/OpenType file | The font; without it, the font bundled with Pillow. |
 | `telegram.send_pdf` | `true` | `true` or `false` | Send the original PDF as a document after the page images. |
+| `telegram.pdf_too_large` | `"skip"` | `"skip"` or `"fail"` | What a post does with a PDF over Telegram's 50 MB limit for documents, see [PDF over the limit](#pdf-over-the-limit). |
 | `ingest.name` | `"{{ iso_year }}-KW{{ iso_week }}_{{ original_name }}{{ ext }}"` | a [template](templates.md) that gives a plain file name | The name an ingested PDF is uploaded under in the base folder, see [Ingest](#ingest). |
 | `errors.template` | `"⚠️ kita-service: {{ step }} failed — {{ error }}"` | a [template](templates.md), at most 4096 characters rendered | The message sent to the chat when a step fails, see [Errors](#errors). Empty: no error messages. |
 | `notices.nothing_new` | `"Diese Woche keine neue PDF gefunden."` | a [template](templates.md), at most 4096 characters rendered | The notice for a week without a new PDF, see [Notices](#notices). Empty: no notice. |
+| `notices.pdf_too_large` | `"{{ file_name }} ist {{ size }} groß – Telegram erlaubt höchstens {{ limit }}. Der Beitrag wurde ohne PDF gesendet."` | a [template](templates.md), at most 4096 characters rendered | The notice after a post sent without its PDF, see [PDF over the limit](#pdf-over-the-limit). Empty: no notice. |
 | `schedule.weekday` | `"sunday"` | `"monday"` … `"sunday"` (any case) | The day of the weekly check, see [Schedule](#schedule). |
 | `schedule.time` | `"18:00"` | `"00:00"`–`"23:59"` | The time of the weekly check, in `timezone`. |
 | `schedule.catch_up` | `"48h"` | a [duration](#durations), more than 0 and less than 7 days | How long after the scheduled time a check that has not completed is still run. |
@@ -167,6 +169,31 @@ nothing at all was posted in that week, also not with `/ingest`. `once` never se
 prints `nothing new`. The template has the [time variables](templates.md#variables). An empty
 template turns the notice off. When it is sent is described in
 [The weekly run](../explanation/weekly-run.md).
+
+`notices.pdf_too_large` is the text sent after a post whose PDF was left out because it is over
+Telegram's limit for documents, see [PDF over the limit](#pdf-over-the-limit). Its template has
+the [time variables](templates.md#variables), `file_name`, `size` and `limit`. An empty template
+turns the notice off; the left-out PDF is still logged as a warning.
+
+### PDF over the limit
+
+A bot may send documents of at most 50 MB (50,000,000 bytes, see
+[Telegram calls](#telegram-calls)). With [`telegram.send_pdf`](#config-file) on, a PDF over that
+limit is handled by `telegram.pdf_too_large`:
+
+| Value | What happens |
+|---|---|
+| `"skip"` (default) | The post is sent without the PDF: the page images and the message as usual. Then [`notices.pdf_too_large`](#notices) follows as a separate message, so the post the operator forwards stays clean. |
+| `"fail"` | Nothing of the post is sent; the send fails with `cannot send the post: NAME.pdf is … MB, documents may have at most 50.0 MB`, is reported like any [error](#errors) and tried again later. |
+
+It applies to every post, whatever started it: the weekly check, `/check`, `once` and `/ingest`.
+The PDF in the remote folder is not changed. The notice is a step of the post, recorded in the
+[state database](state-database.md#messages) like the page images, so a resumed post never sends
+it twice; only `--force` sends the post again. In a dry run, [`plan.txt`](cli.md#once) shows the
+skipped PDF and the notice's text. A post that failed with `"fail"` (or before this setting
+existed) goes out without the PDF at its next attempt once the setting is `"skip"`.
+
+Only Telegram's limit counts: there is no separate size threshold, and the PDF is not shrunk.
 
 ### Ingest
 
@@ -378,7 +405,7 @@ not just the one that failed:
 |---|---|
 | Caption | at most 1024 characters (counted as Telegram does, in UTF-16 code units: an emoji can count as 2) |
 | Page image | at most 10 MB (10,000,000 bytes); width + height at most 10000 px; the longer side at most 20 times the shorter |
-| PDF (with `send_pdf`) | at most 50 MB (50,000,000 bytes) |
+| PDF (with `send_pdf`) | at most 50 MB (50,000,000 bytes); with [`telegram.pdf_too_large`](#pdf-over-the-limit) `"skip"` (the default) a larger PDF is left out instead |
 
 Pages are not resized to fit; lower [`render.dpi`](#config-file) instead. An error from Telegram
 (for example `429 Too Many Requests`, with its `retry after N s`) fails the run with exit code 1;

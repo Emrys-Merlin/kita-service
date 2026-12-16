@@ -8,6 +8,7 @@ from kita_service.config import (
     BOT_TEXTS,
     Config,
     ConfigError,
+    PdfTooLarge,
     RcloneLocation,
     RenderConfig,
     ScheduleConfig,
@@ -172,11 +173,19 @@ def test_telegram_send_pdf() -> None:
     assert parse_config({"telegram": {"send_pdf": False}}).telegram == TelegramConfig(False)
 
 
+def test_telegram_pdf_too_large() -> None:
+    assert parse_config({}).telegram.pdf_too_large is PdfTooLarge.SKIP
+    config = parse_config({"telegram": {"pdf_too_large": "fail"}})
+    assert config.telegram.pdf_too_large is PdfTooLarge.FAIL
+
+
 @pytest.mark.parametrize(
     ("table", "message"),
     [
         ({"send_pdf": "no"}, "telegram.send_pdf: must be true or false"),
         ({"send_pdf": 0}, "telegram.send_pdf: must be true or false"),
+        ({"pdf_too_large": "shrink"}, "telegram.pdf_too_large: must be one of skip, fail"),
+        ({"pdf_too_large": True}, "telegram.pdf_too_large: must be one of skip, fail"),
         ({"chat_id": 1}, "telegram.chat_id"),
     ],
 )
@@ -318,17 +327,26 @@ def test_errors_and_notices_defaults() -> None:
     config = parse_config({})
     assert config.errors.template.source == "⚠️ kita-service: {{ step }} failed — {{ error }}"
     assert config.notices.nothing_new.source == "Diese Woche keine neue PDF gefunden."
+    assert config.notices.pdf_too_large.source == (
+        "{{ file_name }} ist {{ size }} groß – Telegram erlaubt höchstens {{ limit }}. "
+        "Der Beitrag wurde ohne PDF gesendet."
+    )
 
 
 def test_errors_and_notices_values() -> None:
     config = parse_config(
         {
             "errors": {"template": "Fehler bei {{ step }} ({{ date }}): {{ error }}"},
-            "notices": {"nothing_new": "KW {{ iso_week }}/{{ iso_year }}: nichts Neues"},
+            "notices": {
+                "nothing_new": "KW {{ iso_week }}/{{ iso_year }}: nichts Neues",
+                "pdf_too_large": "{{ file_name }} ({{ size }} > {{ limit }}) am {{ date }}",
+            },
         }
     )
     assert config.errors.template.where == "errors.template"
     assert config.notices.nothing_new.where == "notices.nothing_new"
+    assert config.notices.pdf_too_large.where == "notices.pdf_too_large"
+    assert parse_config({"notices": {"pdf_too_large": ""}}).notices.pdf_too_large.source == ""
 
 
 @pytest.mark.parametrize(
@@ -339,6 +357,11 @@ def test_errors_and_notices_values() -> None:
         ({"notices": {"nothing_new": "{% if %}"}}, r"notices\.nothing_new: template syntax"),
         ({"notices": {"nothing_new": 1}}, r"notices\.nothing_new: must be a string"),
         ({"notices": {"nothing": "x"}}, r"notices\.nothing"),
+        ({"notices": {"pdf_too_large": "{{ pages }}"}}, r"notices\.pdf_too_large: unknown"),
+        ({"notices": {"pdf_too_large": "{{ note }}"}}, r"notices\.pdf_too_large: unknown"),
+        ({"notices": {"pdf_too_large": "{% if %}"}}, r"notices\.pdf_too_large: template syntax"),
+        ({"notices": {"pdf_too_large": "x" * 4097}}, r"notices\.pdf_too_large: the text is 4097"),
+        ({"notices": {"nothing_new": "{{ size }}"}}, r"notices\.nothing_new: unknown"),
         ({"errors": {"template": "{{ pages }}"}}, r"errors\.template: unknown"),
         ({"errors": {"template": "{{ caption }}"}}, r"errors\.template: unknown"),
         ({"errors": {"template": "x" * 4097}}, r"errors\.template: the text is 4097"),

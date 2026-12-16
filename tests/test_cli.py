@@ -251,8 +251,8 @@ def test_check_config_ok(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Source: files matching '*.pdf' in (KITA_RCLONE_REMOTE not set)" in out
     assert "Log level: INFO" in out
     assert (
-        "Telegram: page images, then the PDF; TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set"
-        in out
+        "Telegram: page images, then the PDF (left out if over 50.0 MB); "
+        "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set" in out
     )
 
 
@@ -565,6 +565,10 @@ def test_check_config_text_previews(capsys: pytest.CaptureFixture[str]) -> None:
         "directory not found\n"
     ) in out
     assert "notices.nothing_new (example values):\n  Diese Woche keine neue PDF gefunden.\n" in out
+    assert (
+        "notices.pdf_too_large (example values):\n  Wochenplan KW51 ist 557.0 MB groß – Telegram "
+        "erlaubt höchstens 50.0 MB. Der Beitrag wurde ohne PDF gesendet.\n"
+    ) in out
     for key in BOT_TEXTS:
         assert f"bot.{key} (example values):\n" in out
     # The help text is printed in full, blank lines kept.
@@ -739,3 +743,10 @@ def test_bad_stamp_exit_2(
     for args in (["check-config"], ["once", "--dry-run", "--pdf", "in.pdf"]):
         assert main(args, {}, FakeRenderer(1), None, CLOCK) == 2
         assert match in capsys.readouterr().err
+
+
+def test_check_config_pdf_too_large_fail(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (workdir / "config.toml").write_text('[telegram]\npdf_too_large = "fail"\n')
+    assert main(["check-config"], {}, None, None, CLOCK) == 0
+    out = capsys.readouterr().out
+    assert "Telegram: page images, then the PDF (nothing sent if it is over 50.0 MB); " in out

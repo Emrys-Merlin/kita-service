@@ -228,7 +228,19 @@ caption:
 
 The message that carries the caption ends with `, with caption`; the caption follows at the end,
 indented, or `caption: none` if the message is empty. A one-page PDF is `photo: page 1`; the
-`document` line is left out if [`telegram.send_pdf`](configuration.md#config-file) is off.
+`document` line is left out if [`telegram.send_pdf`](configuration.md#config-file) is off. A PDF
+over Telegram's limit that the post [leaves out](configuration.md#pdf-over-the-limit) is shown
+with the notice that takes its place, indented, or `notice: none (the text is empty)`:
+
+```text
+album 1: pages 1-7, with caption
+album 2: pages 8-14
+document: skipped, KW50.pdf is 557.0 MB, over the 50.0 MB limit
+notice:
+  KW50 ist 557.0 MB groß – Telegram erlaubt höchstens 50.0 MB. Der Beitrag wurde ohne PDF gesendet.
+caption:
+  KW 50/2026
+```
 
 ### `ingest`
 
@@ -310,11 +322,13 @@ Message (example values):
 Stamp: on, first page, top-right, font size 0.025 and margin 0.015 of the page height, bundled font, colour #000000ff on #ffffffcc
 Stamp text (example values, page 1):
   KW 50/2026 Sommerfest
-Telegram: page images, then the PDF; bot and chat set
+Telegram: page images, then the PDF (left out if over 50.0 MB); bot and chat set
 errors.template (example values):
   ⚠️ kita-service: fetch failed — list: rclone failed with exit code 3: directory not found
 notices.nothing_new (example values):
   Diese Woche keine neue PDF gefunden.
+notices.pdf_too_large (example values):
+  Wochenplan KW51 ist 557.0 MB groß – Telegram erlaubt höchstens 50.0 MB. Der Beitrag wurde ohne PDF gesendet.
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
 Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
@@ -361,17 +375,19 @@ Config OK: config.toml
 The `Source` line shows the [file selection](configuration.md#file-selection) resolved for the
 current time: `any age` instead of the date if `source.max_age_days` is 0, and
 `(KITA_RCLONE_REMOTE not set)` instead of the location if that variable is missing. The
-`Telegram` line says whether the PDF follows the pages ([`telegram.send_pdf`](configuration.md#config-file))
-and whether `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set and valid, or what is wrong with
+`Telegram` line says whether the PDF follows the pages ([`telegram.send_pdf`](configuration.md#config-file)),
+what happens to a PDF over Telegram's limit ([`telegram.pdf_too_large`](configuration.md#pdf-over-the-limit):
+`left out if over 50.0 MB` or `nothing sent if it is over 50.0 MB`) and whether `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set and valid, or what is wrong with
 them; it never shows the token.
 
 The `Message` lines show [`message.template`](configuration.md#message) rendered for the current
 time, with the [example values](templates.md#variables) for the file name, the page count and
 the note; `(empty)` if the text is empty.
 
-The `errors.template` and `notices.nothing_new` lines show the [error message](configuration.md#errors)
-and the [notice](configuration.md#notices) the same way, the error message for a failed `fetch`
-with an example `error`. While [`bot.enabled`](configuration.md#bot) is `true`, each of the
+The `errors.template`, `notices.nothing_new` and `notices.pdf_too_large` lines show the
+[error message](configuration.md#errors) and the [notices](configuration.md#notices) the same
+way, the error message for a failed `fetch` with an example `error`, the notice for a PDF over
+the limit with the example `size` `557.0 MB`. While [`bot.enabled`](configuration.md#bot) is `true`, each of the
 bot's texts follows the `Bot` line, `bot.help` to `bot.note_too_late`, with the example values
 for `file_name`, `pages`, `remaining` (`6 Stunden`) and `count` (`2`). Every text is printed in
 full; `(empty)` means the text renders empty, which sends nothing.

@@ -98,6 +98,7 @@ Every sent step of a post, recorded right after Telegram confirmed it. Key: (`po
 | `photo` | The page image of a one-page PDF. |
 | `album:1`, `album:2`, … | The page albums of a longer PDF, numbered from 1. |
 | `document` | The PDF itself, if [`telegram.send_pdf`](configuration.md#config-file) is on. |
+| `notice:pdf_too_large` | In place of `document`, for a PDF over Telegram's limit that was [left out](configuration.md#pdf-over-the-limit): the notice. Its `message_ids` is `[]` if [`notices.pdf_too_large`](configuration.md#notices) is empty. |
 
 The caption goes only on the first of them, so a resumed post never repeats it.
 
