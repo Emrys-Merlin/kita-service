@@ -566,7 +566,7 @@ other message without a PDF gets [`bot.not_a_pdf`](configuration.md#bot), as bef
 
 The bot
 
-1. answers [`bot.received`](configuration.md#bot);
+1. answers [`bot.resend_received`](configuration.md#bot) (default `Wird erneut gesendet …`);
 2. if the file has an open question for a note (unanswered, or answered but its post failed):
    posts it now with `NOTE` from the copy kept under `KITA_WORK_DIR/notes/` (or, if that is gone,
    from the base folder) and closes the question, so it is not posted again later. An unanswered

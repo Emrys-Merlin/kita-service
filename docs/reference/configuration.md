@@ -65,6 +65,7 @@ names the key (for example `render.dpii`).
 | `bot.note_reminder` | `"Noch keine Antwort – ohne Notiz wird die Datei in {{ remaining }} gesendet."` | a [template](templates.md) with `file_name`, `pages` and `remaining`, at most 4096 characters rendered | The reminder. Empty: no reminder. |
 | `bot.note_too_late` | `"Diese Datei wurde schon gesendet."` | a [template](templates.md), at most 4096 characters rendered | The answer to an answer for a question whose file was already posted. |
 | `bot.note_retry` | `"Der Beitrag ist noch nicht raus – ich versuche es jetzt noch einmal."` | the same | The answer to an answer for a question that was answered before but whose post is not out yet (it failed); the post is tried again at once. |
+| `bot.resend_received` | `"Wird erneut gesendet …"` | the same | The first answer to [`/ingest` as a reply](cli.md#ingest-reply) to the bot's message about a file, before the file is posted again. |
 | `bot.file_gone` | `"Die Datei ist nicht mehr im Ordner."` | the same | The answer to [`/ingest` as a reply](cli.md#ingest-reply) to the bot's message about a file that is no longer in the base folder. |
 
 `render.dpi` stops at 300 because Telegram rejects photos whose width plus height exceeds
@@ -274,7 +275,7 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
   report the service down; a failed `/ingest` or `/check` does not.
 - **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`,
-  `bot.too_large`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new` and
+  `bot.too_large`, `bot.resend_received`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new` and
   `bot.check_asked` are the bot's answers,
   [Jinja2 templates](templates.md) with the [time variables](templates.md#variables) (`bot.check_asked`
   also gets `count`), checked when the config loads. In

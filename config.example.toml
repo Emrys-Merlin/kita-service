@@ -159,6 +159,9 @@ note_too_late = "Diese Datei wurde schon gesendet."
 # The answer to an answer that comes after the first one while the post is not out yet (it
 # failed and waits for its retry): the post is tried again at once, with the first answer's note.
 note_retry = "Der Beitrag ist noch nicht raus – ich versuche es jetzt noch einmal."
+# The first answer to /ingest as a reply to one of the bot's messages about a file (a question,
+# a reminder, a post), before the file is posted again from the folder.
+resend_received = "Wird erneut gesendet …"
 # The answer to /ingest as a reply to one of the bot's messages about a file (a question, a
 # reminder, a post) when the file is no longer in the folder.
 file_gone = "Die Datei ist nicht mehr im Ordner."

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fakes import FakeSource
-from test_bot import NOW, RECEIVED, Setup, document, ingest_update, message, update
+from test_bot import NOW, Setup, document, ingest_update, message, update
 from test_notes import (
     ASK,
     TOO_LATE,
@@ -38,6 +38,7 @@ ALREADY_SENT = (
     "Diese PDF wurde schon am 14.12.2026 gesendet. Mit /ingest force schicke ich sie noch einmal."
 )
 DATA = b"%PDF a"
+RESENDING = "Wird erneut gesendet …"
 
 
 @pytest.fixture
@@ -192,7 +193,7 @@ def test_ingest_force_as_a_reply_posts_again_from_the_folder(tmp_path: Path, sto
         s.handle(u)
         new = s.calls[before:]
         assert (new[0].text, new[0].reply_to) == (
-            RECEIVED,
+            RESENDING,
             u.message.message_id if u.message else 0,
         )
         assert [c.method for c in new[1:]] == ["sendMediaGroup", "sendDocument"]
@@ -217,7 +218,7 @@ def test_ingest_without_force_on_a_posted_file(tmp_path: Path, store: Store) -> 
     copied = len(s.source.copied)
     before = len(s.calls)
     s.handle(ingest_reply(2, q, "/ingest Neu"))
-    assert texts_after(s, before) == [RECEIVED, ALREADY_SENT]
+    assert texts_after(s, before) == [RESENDING, ALREADY_SENT]
     assert len(store.posts()) == 1
     assert len(s.source.copied) == copied  # nothing fetched
 
@@ -305,7 +306,7 @@ def test_file_gone(tmp_path: Path, store: Store) -> None:
     s.source.files.clear()
     before = len(s.calls)
     s.handle(ingest_reply(2, q))
-    assert texts_after(s, before) == [RECEIVED, GONE]
+    assert texts_after(s, before) == [RESENDING, GONE]
     assert len(store.posts()) == 1
 
 
@@ -315,7 +316,7 @@ def test_file_replaced_in_place_is_gone(tmp_path: Path, store: Store) -> None:
     s.source.add("a.pdf", NOW, b"%PDF other")
     before = len(s.calls)
     s.handle(ingest_reply(2, q))
-    assert texts_after(s, before) == [RECEIVED, GONE]
+    assert texts_after(s, before) == [RESENDING, GONE]
 
 
 def test_file_moved_is_found_under_an_older_path(tmp_path: Path, store: Store) -> None:
@@ -345,7 +346,7 @@ def test_folder_failure_is_reported(tmp_path: Path, store: Store) -> None:
     before = len(s.calls)
     s.handle(ingest_reply(2, q))
     texts = texts_after(s, before)
-    assert texts[0] == RECEIVED
+    assert texts[0] == RESENDING
     assert "fetch failed" in texts[1]
     assert len(store.posts()) == 1
 
@@ -394,3 +395,12 @@ def test_restart_does_not_handle_the_reply_twice(tmp_path: Path, store: Store) -
     asyncio.run(restart())
     assert len(store.posts()) == 2
     assert again.calls == []
+
+
+def test_empty_resend_received_sends_no_first_answer(tmp_path: Path, store: Store) -> None:
+    config = parse_config({"bot": {"resend_received": ""}})
+    s, q = posted(tmp_path, store, config=config)
+    before = len(s.calls)
+    s.handle(ingest_reply(2, q))
+    assert [c.method for c in s.calls[before:]] == ["sendMediaGroup", "sendDocument"]
+    assert len(store.posts()) == 2

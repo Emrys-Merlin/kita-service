@@ -423,7 +423,7 @@ class Bot:
         reply_to = command.message.message_id
         force, note = ingest_args(command.args)
         logger.info("update %d: posting %s again from the folder", command.update_id, sha256)
-        await self.answer("received", reply_to)
+        await self.answer("resend_received", reply_to)
         service = self.service
         notes = self.notes or Notes(service.pipeline, service.notifier, service.work, service.out)
         try:

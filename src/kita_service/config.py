@@ -110,6 +110,7 @@ DEFAULT_BOT_NOTE_REMINDER = (
 DEFAULT_BOT_NOTE_TOO_LATE = "Diese Datei wurde schon gesendet."
 DEFAULT_BOT_NOTE_RETRY = "Der Beitrag ist noch nicht raus – ich versuche es jetzt noch einmal."
 DEFAULT_BOT_FILE_GONE = "Die Datei ist nicht mehr im Ordner."
+DEFAULT_BOT_RESEND_RECEIVED = "Wird erneut gesendet …"
 BOT_TEXTS = {
     "help": DEFAULT_BOT_HELP,
     "received": DEFAULT_BOT_RECEIVED,
@@ -126,6 +127,7 @@ BOT_TEXTS = {
     "note_too_late": DEFAULT_BOT_NOTE_TOO_LATE,
     "note_retry": DEFAULT_BOT_NOTE_RETRY,
     "file_gone": DEFAULT_BOT_FILE_GONE,
+    "resend_received": DEFAULT_BOT_RESEND_RECEIVED,
 }
 """The bot's texts: config key -> default text. Each is a template with `BOT_VARIABLES`, unless
 `BOT_TEXT_VARIABLES` names other ones."""
@@ -323,6 +325,9 @@ class BotConfig:
     note_retry: Template = field(default_factory=_bot_text("note_retry"))
     """The answer to an answer for a question that was answered before but whose post is not out
     yet (it failed): the post is tried again at once."""
+    resend_received: Template = field(default_factory=_bot_text("resend_received"))
+    """The first answer to `/ingest` as a reply to the bot's message about a file, before the
+    file is posted again from the folder."""
     file_gone: Template = field(default_factory=_bot_text("file_gone"))
     """The answer to `/ingest` as a reply to the bot's message about a file that is neither kept
     nor in the folder any more."""

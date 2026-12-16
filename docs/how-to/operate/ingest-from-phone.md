@@ -52,7 +52,7 @@ file with `/ingest force`, or `/ingest force Sommerfest` with a text:
 - the question for a note, or its reminder;
 - any message of its post: a page image, the PDF, or the notice that the PDF was left out.
 
-The bot answers `PDF erhalten, wird hochgeladen …` and sends the post again. Nothing is uploaded.
+The bot answers `Wird erneut gesendet …` and sends the post again. Nothing is uploaded.
 
 - The file still waits for its post — its question is unanswered, or the post failed? Answer
   with `/ingest Sommerfest` (no `force` needed): it is posted now with that text, and not again
