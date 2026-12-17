@@ -26,6 +26,10 @@ every `0.x` release, never `1.0.0`). Which tag the unit follows is listed in
 An update restarts the container. A weekly check that is interrupted by it is resumed after the
 restart: nothing is sent twice.
 
+To see which release is running without a shell on the host, send `/version` to the bot: it
+answers with the running version, for example `kita-service 1.4.0`
+([`/version`](../../reference/cli.md#version-command)).
+
 ## Upgrade right away
 
 Nothing to do for a minor or patch release except waiting for the timer. To take it now:

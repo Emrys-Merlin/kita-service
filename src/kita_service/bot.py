@@ -32,6 +32,7 @@ nothing is downloaded or uploaded.
 `/check` answers `check_started` at once, then runs the folder check now (`Service.check_now`),
 under the same lock; it is not the week's scheduled check. What it answers after the check is
 decided by `check_answer`.
+`/version` answers `bot.version` with `kita_service.__version__`, at once and without the lock.
 
 **Questions for a note.** With `[bot] ask_for_note` on, the bot turns them on in the service
 (`Service.ask_for_notes`): the folder check then asks about each new file (`kita_service.notes`).
@@ -56,6 +57,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
+import kita_service
 from kita_service.config import BOT_TEXTS, format_duration
 from kita_service.errors import FailedStep, StepFailed
 from kita_service.ingest import run_ingest
@@ -183,6 +185,7 @@ class Bot:
             "ingest": BotCommand(self.ingest, "PDF hochladen und als Beitrag zurückschicken"),
             "check": BotCommand(self.check, "Ordner jetzt nach neuen PDFs durchsuchen"),
             "help": BotCommand(self.help, "Kurze Anleitung"),
+            "version": BotCommand(self.version, "Laufende Version anzeigen"),
             "start": BotCommand(self.help),
         }
         self.message_handlers: list[MessageHandler] = []
@@ -364,6 +367,13 @@ class Bot:
     async def help(self, command: Command) -> None:
         """`/start`, `/help`: the usage text."""
         await self.answer("help", command.message.message_id)
+
+    async def version(self, command: Command) -> None:
+        """`/version`: the running version (`bot.version`). No arguments; any text after the
+        command is ignored. It takes no lock, so it answers at once, also while a job runs."""
+        await self.answer(
+            "version", command.message.message_id, extra={"version": kita_service.__version__}
+        )
 
     async def ingest(self, command: Command) -> None:
         """`/ingest [force] [note]` with a PDF, or as a reply to one: upload it and post it. As a

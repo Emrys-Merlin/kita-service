@@ -56,6 +56,7 @@ names the key (for example `render.dpii`).
 | `bot.check_started` | `"Suche nach neuen Dateien …"` | the same | The first answer to `/check`, sent at once, before the check runs. |
 | `bot.check_nothing_new` | `"Keine neuen Dateien."` | the same | The answer to `/check` when it posted nothing and asked about nothing. |
 | `bot.check_asked` | *(German text with `count`, see the example file)* | the same, with `count` | The answer to `/check` when it asked for a note about new files. |
+| `bot.version` | `"kita-service {{ version }}"` | the same, with `version` | The answer to `/version`. |
 | `bot.ask_for_note` | `true` | `true` or `false` | Ask for a note before the folder check posts a new file, see [Questions for a note](#questions-for-a-note). `false`: post right away. |
 | `bot.note_reminder_after` | `"6h"` | a [duration](#durations), more than 0 | When, counted from the question, one reminder is sent if it has no answer. |
 | `bot.note_timeout` | `"12h"` | a [duration](#durations), longer than `bot.note_reminder_after` | When, counted from the question, the file is posted without a note if it has no answer. |
@@ -264,7 +265,7 @@ uploaded right after one check could then be too old for the next one.
 ### Bot
 
 While [`kita-service run`](cli.md#run) runs, the bot reads the chat for
-[commands](cli.md#bot-commands): `/ingest` with a PDF, `/check`, `/help`. `bot.enabled = false` turns it
+[commands](cli.md#bot-commands): `/ingest` with a PDF, `/check`, `/version`, `/help`. `bot.enabled = false` turns it
 off entirely: `run` then asks Telegram for nothing and only does the weekly check.
 
 - **Polling.** The bot asks Telegram for new messages with long polling (`getUpdates`): each
@@ -275,10 +276,10 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
   `bot.poll_timeout` (at least one minute) makes the [health endpoint](health-endpoint.md#down)
   report the service down; a failed `/ingest` or `/check` does not.
 - **Answers.** `bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`,
-  `bot.too_large`, `bot.resend_received`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new` and
-  `bot.check_asked` are the bot's answers,
+  `bot.too_large`, `bot.resend_received`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new`,
+  `bot.check_asked` and `bot.version` are the bot's answers,
   [Jinja2 templates](templates.md) with the [time variables](templates.md#variables) (`bot.check_asked`
-  also gets `count`), checked when the config loads. In
+  also gets `count`, `bot.version` also `version`), checked when the config loads. In
   `bot.already_sent` the time variables are those of the moment the earlier post completed, so
   `{{ date }}` is the day it was sent; in the others they are the current time. An empty text
   sends no answer. Error messages use [`errors.template`](#errors) instead.
@@ -296,6 +297,8 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
     /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
 
     Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag.
+
+    /version – zeigt die laufende Version.
     ```
 
     It describes the default behaviour, [questions for a note](#questions-for-a-note) included;
@@ -303,7 +306,7 @@ off entirely: `run` then asks Telegram for nothing and only does the weekly chec
 
 - **Command menu.** The descriptions in the chat's command menu (`/ingest`: "PDF hochladen und
   als Beitrag zurückschicken", `/check`: "Ordner jetzt nach neuen PDFs durchsuchen", `/help`:
-  "Kurze Anleitung") are fixed.
+  "Kurze Anleitung", `/version`: "Laufende Version anzeigen") are fixed.
 
 ### Questions for a note
 

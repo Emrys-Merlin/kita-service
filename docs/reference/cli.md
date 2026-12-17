@@ -34,7 +34,7 @@ with 0.
 - A failed check sends an [error message](#failures) and is retried; it never ends the service.
   A completed check that posted nothing sends the ["nothing new" notice](configuration.md#notices).
 - Next to the loop, the bot reads the chat for [commands](#bot-commands) (`/ingest`, `/check`,
-  `/help`), unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest`, a `/check` and
+  `/help`, `/version`), unless [`bot.enabled`](configuration.md#bot) is `false`. An `/ingest`, a `/check` and
   the weekly check never run at the same time: one waits for the other.
 - With the bot on, the folder check (weekly or `/check`) first
   [asks for a note](configuration.md#questions-for-a-note) about each new file and posts it after
@@ -331,7 +331,7 @@ notices.pdf_too_large (example values):
   Wochenplan KW51 ist 557.0 MB groß – Telegram erlaubt höchstens 50.0 MB. Der Beitrag wurde ohne PDF gesendet.
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
-Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
+Bot: on in run: /ingest, /check, /help, /version; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
 bot.help (example values):
   Schick mir eine PDF als Datei mit der Bildunterschrift /ingest. Ich lege sie im Ordner ab und schicke dir den Beitrag zum Weiterleiten zurück.
 
@@ -342,6 +342,8 @@ bot.help (example values):
   /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
 
   Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag.
+
+  /version – zeigt die laufende Version.
 bot.received (example values):
   PDF erhalten, wird hochgeladen …
 bot.already_sent (example values):
@@ -356,6 +358,8 @@ bot.check_nothing_new (example values):
   Keine neuen Dateien.
 bot.check_asked (example values):
   2 neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.
+bot.version (example values):
+  kita-service 1.4.0
 bot.note_question (example values):
   Neue Datei: Wochenplan KW51 (4 Seiten). Antworte auf diese Nachricht mit einer Notiz, oder tippe auf „Ohne Notiz“.
 bot.no_note_button (example values):
@@ -499,7 +503,7 @@ While [`run`](#run) runs, the bot reads the chat for commands (unless
 - **Answers.** Every answer is a reply to the command, with a text from
   [`[bot]`](configuration.md#bot) (German by default). An empty text sends nothing.
 - **Command menu.** At the start, `run` sets the bot's command menu (`setMyCommands`) to
-  `/ingest`, `/check` and `/help`. If that fails, it is logged and the commands work anyway.
+  `/ingest`, `/check`, `/help` and `/version`. If that fails, it is logged and the commands work anyway.
 - **Exactly once.** Every handled message (and tap on a button) is recorded in the
   [state database](state-database.md#telegram_updates), and Telegram is told to forget it; a
   restart continues after the last one.
@@ -511,6 +515,7 @@ While [`run`](#run) runs, the bot reads the chat for commands (unless
 | `/ingest [force] [NOTE]` | Upload the PDF to the base folder and send its post; as a reply to one of the bot's messages about a file, post that file again from the base folder. See [below](#ingest-command). |
 | `/check` | Run the folder check now and post every new file, see [below](#check-command). |
 | `/help`, `/start` | Answer with the usage text [`bot.help`](configuration.md#bot). |
+| `/version` | Answer with the running version, see [below](#version-command). |
 
 ### `/ingest` {#ingest-command}
 
@@ -625,3 +630,21 @@ check runs anyway. What follows depends on what the check finds:
 the ["nothing new" notice](configuration.md#notices). The weekly check still runs at its slot,
 and skips the files `/check` already posted. `/check`, `/ingest` and the weekly check share one
 lock and never run at the same time.
+
+### `/version` {#version-command}
+
+```text
+/version
+```
+
+Answer with the version of the running service, [`bot.version`](configuration.md#bot) (default
+`kita-service {{ version }}`, for example `kita-service 1.4.0`), as a reply to the command. It is
+the same version as [`--version`](#global-options) and the [health endpoint](health-endpoint.md)'s
+`version`: `X.Y.Z` for a release, `0.0.0+g<commit>` for a development image, shown as it is. Use
+it to see from the phone whether an [automatic update](../how-to/operate/upgrade.md) has picked
+up a release.
+
+It takes no arguments; text after the command is ignored. It answers at once, also while an
+`/ingest` or a check is running: it does not wait for their lock. An empty `bot.version` sends
+no answer. Only the answer to `/version` may use the template variable
+[`version`](templates.md#variables), so the version never ends up in a forwarded post.

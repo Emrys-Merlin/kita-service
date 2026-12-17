@@ -182,7 +182,7 @@ def test_check_config_schedule(capsys: pytest.CaptureFixture[str]) -> None:
     ) in out
     assert "Next scheduled check: 2026-12-20 18:00 CET" in out
     assert "Health endpoint: port 8081, path /health" in out
-    assert "Bot: on in run: /ingest, /check, /help; long polling with timeout 50s" in out
+    assert "Bot: on in run: /ingest, /check, /help, /version; long polling with timeout 50s" in out
     assert "Warning" not in out
 
 

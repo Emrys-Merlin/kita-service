@@ -585,7 +585,7 @@ def _bot_line(config: Config) -> str:
     if not bot.enabled:
         return "off (run reads no commands)"
     timeout = format_duration(bot.poll_timeout)
-    line = f"on in run: /ingest, /check, /help; long polling with timeout {timeout}"
+    line = f"on in run: /ingest, /check, /help, /version; long polling with timeout {timeout}"
     if not bot.ask_for_note:
         return f"{line}; the folder check posts without asking for a note"
     return (

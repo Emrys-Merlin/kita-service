@@ -30,6 +30,7 @@ from kita_service.templates import (
     NOTICE_VARIABLES,
     PDF_TOO_LARGE_VARIABLES,
     STAMP_VARIABLES,
+    VERSION_VARIABLES,
     Template,
     TemplateRenderError,
     caption_length,
@@ -77,6 +78,8 @@ DEFAULT_BOT_HELP = "\n".join(
         "Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich "
         "dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne "
         "Notiz“. Danach schicke ich dir den Beitrag.",
+        "",
+        "/version – zeigt die laufende Version.",
     ]
 )
 DEFAULT_BOT_RECEIVED = "PDF erhalten, wird hochgeladen …"
@@ -98,6 +101,7 @@ DEFAULT_BOT_CHECK_ASKED = (
     "beantwortet hast.{% else %}{{ count }} neue Dateien gefunden. Die Beiträge kommen, sobald du "
     "die Fragen dazu beantwortet hast.{% endif %}"
 )
+DEFAULT_BOT_VERSION = "kita-service {{ version }}"
 DEFAULT_BOT_NOTE_QUESTION = (
     "Neue Datei: {{ file_name }} ({{ pages }} Seiten). Antworte auf diese Nachricht mit einer "
     "Notiz, oder tippe auf „Ohne Notiz“."
@@ -120,6 +124,7 @@ BOT_TEXTS = {
     "check_started": DEFAULT_BOT_CHECK_STARTED,
     "check_nothing_new": DEFAULT_BOT_CHECK_NOTHING_NEW,
     "check_asked": DEFAULT_BOT_CHECK_ASKED,
+    "version": DEFAULT_BOT_VERSION,
     "note_question": DEFAULT_BOT_NOTE_QUESTION,
     "no_note_button": DEFAULT_BOT_NO_NOTE_BUTTON,
     "no_note_toast": DEFAULT_BOT_NO_NOTE_TOAST,
@@ -135,6 +140,7 @@ BOT_TEXT_VARIABLES: Mapping[str, frozenset[str]] = {
     "check_asked": CHECK_ASKED_VARIABLES,
     "note_question": NOTE_QUESTION_VARIABLES,
     "note_reminder": NOTE_REMINDER_VARIABLES,
+    "version": VERSION_VARIABLES,
 }
 """The variables of the bot's texts that have more than the time variables."""
 BOT_TEXT_LIMITS: Mapping[str, int] = {"note_question": CAPTION_LIMIT, "no_note_toast": 200}
@@ -279,7 +285,8 @@ def _bot_text(key: str) -> Callable[[], Template]:
 
 @dataclass(frozen=True)
 class BotConfig:
-    """The Telegram bot that reads the operator's commands (`/ingest`, `/check`, `/help`) in `run`,
+    """The Telegram bot that reads the operator's commands (`/ingest`, `/check`, `/version`,
+    `/help`) in `run`,
     and asks for a note before the folder check posts a file.
 
     Every answer is a template with the time variables (some with more); an empty one sends
@@ -312,6 +319,8 @@ class BotConfig:
     """The answer to a `/check` that posted nothing and asked about nothing."""
     check_asked: Template = field(default_factory=_bot_text("check_asked"))
     """The answer to a `/check` that asked about new files (`count`)."""
+    version: Template = field(default_factory=_bot_text("version"))
+    """The answer to `/version` (`version`)."""
     note_question: Template = field(default_factory=_bot_text("note_question"))
     """The caption of the question for a note (page 1 as a photo)."""
     no_note_button: Template = field(default_factory=_bot_text("no_note_button"))

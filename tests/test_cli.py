@@ -575,6 +575,7 @@ def test_check_config_text_previews(capsys: pytest.CaptureFixture[str]) -> None:
     help_text = "\n".join(f"  {line}" if line else "" for line in DEFAULT_BOT_HELP.splitlines())
     assert f"bot.help (example values):\n{help_text}\n" in out
     assert "bot.check_asked (example values):\n  2 neue Dateien gefunden." in out
+    assert "bot.version (example values):\n  kita-service 1.4.0\n" in out
     assert "bot.note_question (example values):\n  Neue Datei: Wochenplan KW51 (4 Seiten)." in out
     assert "bot.note_reminder (example values):\n  " in out
     assert "in 6 Stunden gesendet.\n" in out

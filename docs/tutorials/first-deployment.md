@@ -231,7 +231,7 @@ Source: files matching '*.pdf' in pcloud:Documents/Newsletter, modified since 20
 Telegram: page images, then the PDF (left out if over 50.0 MB); bot and chat set
 Ingest: Wochenplan.pdf is stored as '2026-KW50_Wochenplan.pdf' in the base folder (a counter is added on a name clash)
 Schedule: weekly check on sunday at 18:00 (Europe/Berlin), catch-up 48h, retry every 30m, tick 1m
-Bot: on in run: /ingest, /check, /help; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
+Bot: on in run: /ingest, /check, /help, /version; long polling with timeout 50s; the folder check asks for a note first, reminds after 6h, posts without one after 12h
 Next scheduled check: 2026-12-20 18:00 CET
 Health endpoint: port 8081, path /health
 Log level: INFO

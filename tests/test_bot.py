@@ -15,6 +15,7 @@ import httpx
 import pytest
 from fakes import FakeRenderer, FakeSource
 
+import kita_service
 from kita_service.bot import (
     BACKOFF_MAX,
     MAX_DOWNLOAD,
@@ -474,6 +475,62 @@ def test_help(setup: Setup, text: str) -> None:
     assert call.reply_to == 9
 
 
+@pytest.mark.parametrize("text", ["/version", "/version@kita_bot", "/VERSION some text"])
+def test_version(setup: Setup, store: Store, text: str) -> None:
+    setup.handle(update(1, message(9, text=text)))
+    (call,) = setup.calls
+    assert (call.method, call.text, call.reply_to) == (
+        "sendMessage",
+        f"kita-service {kita_service.__version__}",
+        9,
+    )
+    assert store.last_update_id() == 1
+
+
+def test_version_is_answered_once(tmp_path: Path, setup: Setup, store: Store) -> None:
+    setup.handle(update(1, message(9, text="/version")), update(1, message(9, text="/version")))
+    assert len(setup.calls) == 1
+    # After a restart, the recorded update is not handled again.
+    restarted = Setup(tmp_path, store=store)
+    asyncio.run(restarted.bot.start())
+    assert restarted.bot.offset == 2
+    restarted.handle(update(1, message(9, text="/version")))
+    assert restarted.methods() == []
+
+
+def test_version_from_another_chat_is_ignored(setup: Setup, store: Store) -> None:
+    setup.handle(update(1, message(text="/version", chat=STRANGER)))
+    assert setup.calls == []
+    assert store.last_update_id() is None
+
+
+def test_version_custom_and_empty(tmp_path: Path, store: Store) -> None:
+    config = parse_config({"bot": {"version": "Läuft: {{ version }} ({{ date }})"}})
+    s = Setup(tmp_path, store=store, config=config)
+    s.handle(update(1, message(text="/version")))
+    assert s.texts() == [f"Läuft: {kita_service.__version__} (14.12.2026)"]
+    empty = Setup(tmp_path, store=store, config=parse_config({"bot": {"version": ""}}))
+    empty.handle(update(2, message(text="/version")))
+    assert empty.calls == []
+    assert store.last_update_id() == 2
+
+
+def test_version_answers_while_another_job_holds_the_lock(setup: Setup) -> None:
+    async def go() -> None:
+        async with setup.service.lock:  # an /ingest or a check is running
+            task = asyncio.create_task(setup.bot.handle(update(1, message(9, text="/version"))))
+            for _ in range(200):
+                if setup.calls:
+                    break
+                await asyncio.sleep(0.01)
+            assert [(c.text, c.reply_to) for c in setup.calls] == [
+                (f"kita-service {kita_service.__version__}", 9)
+            ]
+        await task
+
+    asyncio.run(go())
+
+
 @pytest.mark.parametrize("text", ["Hallo", "/unknown", "/ingestx"])
 def test_anything_else_gets_no_answer(setup: Setup, store: Store, text: str) -> None:
     setup.handle(update(1, message(text=text)))
@@ -549,6 +606,7 @@ def test_handlers_can_be_added(setup: Setup) -> None:
         ("ingest", "PDF hochladen und als Beitrag zurückschicken"),
         ("check", "Ordner jetzt nach neuen PDFs durchsuchen"),
         ("help", "Kurze Anleitung"),
+        ("version", "Laufende Version anzeigen"),
         ("demo", "Vorführen"),
     ]
     assert setup.bot.allowed_updates == ["message", "callback_query"]
@@ -904,6 +962,7 @@ def test_poll_loop_handles_updates_and_acknowledges(setup: Setup, store: Store) 
         ("ingest", "PDF hochladen und als Beitrag zurückschicken"),
         ("check", "Ordner jetzt nach neuen PDFs durchsuchen"),
         ("help", "Kurze Anleitung"),
+        ("version", "Laufende Version anzeigen"),
     ]
     assert setup.methods() == ["sendMessage", "sendMediaGroup", "sendDocument", "sendMessage"]
     assert store.last_update_id() == 11
