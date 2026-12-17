@@ -108,7 +108,7 @@ GitHub Pages; the repository variable `DOCS_PUBLISH=false` switches that off
   rclone config (with the pCloud OAuth token) lives on the data volume, writable, because rclone
   rewrites it when it refreshes the token.
 - Out of scope, permanently: posting to WhatsApp, uploading to iCloud, a general chat bot. The
-  bot knows `/ingest` and `/check` (and the `/start`/`/help` text that explains them); a new
+  bot knows `/ingest`, `/check` and `/version` (and the `/start`/`/help` text that explains them); a new
   command needs its own issue that says why.
 
 ## Environment

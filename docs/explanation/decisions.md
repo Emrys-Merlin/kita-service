@@ -35,7 +35,7 @@ the operator's chat ID are enough. Its messages work with the iOS share sheet, w
 manual forwarding needs. kita-service calls the API directly with `httpx` — no bot framework,
 because the bot does very little: it sends the post, and it understands two commands,
 [`/ingest`](#ingesting-a-pdf-from-the-phone) and [`/check`](#checking-the-folder-now), plus a
-help text.
+help text and [`/version`](#showing-the-running-version).
 
 Telegram limits what "one post" can be:
 
@@ -136,6 +136,18 @@ a second copy under a name with a counter — and it may not be on the phone as 
   posted again. An empty `/check` gets a short answer of its own instead.
 
 So the bot stays a small tool, not a general chat bot.
+
+## Showing the running version
+
+The container follows its major tag with automatic updates, so the operator often cannot tell
+which release runs: a fix was merged, but has the server picked it up yet? `--version`, the
+health endpoint and the image all answer that, but each needs a shell on the host. The operator
+is already in the bot's chat, so `/version` answers it from the phone.
+
+It only reads the service's own version: no folder, no state besides the record of the update,
+and no lock, so it answers at once even while a check runs. It shows only the version — uptime
+and check times are the health endpoint's job. The template variable `version` is allowed only
+in its answer, so it never ends up in a post that is forwarded to the group.
 
 ## Asking for a note before posting
 
@@ -245,5 +257,5 @@ pattern and the age limit left configurable.
 
 - Any automated posting to WhatsApp (no WAHA, Baileys, whatsmeow or Cloud API).
 - Any upload to iCloud (Drive or Photos).
-- A general chat bot. The bot knows `/ingest`, `/check`, a help text and the answers to its own
+- A general chat bot. The bot knows `/ingest`, `/check`, `/version`, a help text and the answers to its own
   question for a note; it does not answer anyone but the configured chat.

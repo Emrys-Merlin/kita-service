@@ -98,8 +98,8 @@ tick = "60s"
 [bot]
 # While `kita-service run` runs, the bot reads the chat (TELEGRAM_CHAT_ID) for commands: a PDF
 # sent with the caption /ingest is uploaded to the base folder and posted back at once; /check
-# runs the folder check at once. It answers nobody else. false: the bot reads nothing, `run`
-# only does the weekly check.
+# runs the folder check at once; /version shows the running version. It answers nobody else.
+# false: the bot reads nothing, `run` only does the weekly check.
 enabled = true
 # How long one request for new messages waits for one to arrive (long polling), 1s to 5m. The
 # health endpoint reports the service down when polling has failed for 3 times this (at least 1m).
@@ -117,7 +117,9 @@ Antworte mit /ingest force auf meine Frage oder einen Beitrag zu einer Datei im 
 
 /check – prüft den Ordner jetzt auf neue PDFs (zum Beispiel eine PDF, die du selbst in den Ordner gelegt hast).
 
-Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag."""
+Zu jeder neuen PDF im Ordner – bei /check und bei der wöchentlichen Prüfung – frage ich dich zuerst nach einer Notiz: Antworte auf die Frage mit dem Text, oder tippe auf „Ohne Notiz“. Danach schicke ich dir den Beitrag.
+
+/version – zeigt die laufende Version."""
 # The first answer to /ingest with a PDF, before the upload.
 received = "PDF erhalten, wird hochgeladen …"
 # The answer when the PDF was already posted; here the time variables are those of that post.
@@ -135,6 +137,9 @@ check_nothing_new = "Keine neuen Dateien."
 # The answer to /check when it found new files and asked about each of them (see ask_for_note
 # below); `count` is how many.
 check_asked = "{% if count == 1 %}Eine neue Datei gefunden. Der Beitrag kommt, sobald du die Frage dazu beantwortet hast.{% else %}{{ count }} neue Dateien gefunden. Die Beiträge kommen, sobald du die Fragen dazu beantwortet hast.{% endif %}"
+# The answer to /version: `version` is the running version (X.Y.Z for a release). Only this text
+# may use `version`.
+version = "kita-service {{ version }}"
 # Before the folder check (the weekly one, or /check) posts a new file, ask for a note: page 1
 # as a photo with a question and a button "no note". A reply to the question with a text is the
 # note (`note` in message.template); a tap on the button posts without one. false: post right

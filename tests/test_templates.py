@@ -21,6 +21,7 @@ from kita_service.templates import (
     STAMP_VARIABLES,
     TIME_VARIABLES,
     VARIABLES,
+    VERSION_VARIABLES,
     TemplateRenderError,
     caption_length,
     check_caption,
@@ -53,11 +54,13 @@ def test_values_table_matches() -> None:
         | NOTE_REMINDER_VARIABLES
         | CHECK_ASKED_VARIABLES
         | PDF_TOO_LARGE_VARIABLES
+        | VERSION_VARIABLES
     )
     assert TIME_VARIABLES | {"file_name", "size", "limit"} == PDF_TOO_LARGE_VARIABLES
     assert TIME_VARIABLES | {"file_name", "pages"} == NOTE_QUESTION_VARIABLES
     assert NOTE_QUESTION_VARIABLES | {"remaining"} == NOTE_REMINDER_VARIABLES
     assert TIME_VARIABLES | {"count"} == CHECK_ASKED_VARIABLES
+    assert TIME_VARIABLES | {"version"} == VERSION_VARIABLES
     assert INGEST_NAME_VARIABLES == TIME_VARIABLES | INGEST_ONLY
     assert not INGEST_ONLY & STAMP_VARIABLES
     assert STAMP_VARIABLES == MESSAGE_VARIABLES | STAMP_ONLY

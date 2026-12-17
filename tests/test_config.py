@@ -553,3 +553,34 @@ def test_bot_values() -> None:
 def test_bot_errors(bot: dict, match: str) -> None:
     with pytest.raises(ConfigError, match=match):
         parse_config({"bot": bot})
+
+
+def test_bot_version() -> None:
+    bot = parse_config({}).bot
+    assert bot.version.render({"version": "1.4.0"}) == "kita-service 1.4.0"
+    assert bot.help.render({}).endswith("\n\n/version – zeigt die laufende Version.")
+    custom = parse_config({"bot": {"version": "Version {{ version }} am {{ date }}"}}).bot
+    assert custom.version.render({"version": "0.0.0+gabc", "date": "14.12.2026"}) == (
+        "Version 0.0.0+gabc am 14.12.2026"
+    )
+    assert parse_config({"bot": {"version": ""}}).bot.version.render({}) == ""
+
+
+@pytest.mark.parametrize(
+    ("table", "where"),
+    [
+        ({"message": {"template": "KW {{ version }}"}}, "message.template"),
+        ({"stamp": {"text": "{{ version }}"}}, "stamp.text"),
+        ({"errors": {"template": "{{ version }}"}}, "errors.template"),
+        ({"notices": {"nothing_new": "{{ version }}"}}, "notices.nothing_new"),
+        ({"notices": {"pdf_too_large": "{{ version }}"}}, "notices.pdf_too_large"),
+        ({"ingest": {"name": "{{ version }}.pdf"}}, "ingest.name"),
+        ({"bot": {"help": "{{ version }}"}}, "bot.help"),
+        ({"bot": {"check_asked": "{{ version }}"}}, "bot.check_asked"),
+        ({"bot": {"note_question": "{{ version }}"}}, "bot.note_question"),
+    ],
+)
+def test_version_only_in_bot_version(table: dict, where: str) -> None:
+    """The version stays out of every other text, above all the forwarded post."""
+    with pytest.raises(ConfigError, match=rf"{where}: unknown template variable\(s\) version"):
+        parse_config(table)

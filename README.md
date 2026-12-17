@@ -24,7 +24,7 @@ for an optional note to add to the message.
 - Page rendering, an optional stamp, and a message text from a Jinja2 template
 - One Telegram post per PDF: page albums of at most 10 images, then the PDF
 - Never sends the same PDF twice; half-sent posts resume after a restart
-- Bot commands `/ingest` and `/check`, from the operator's chat only
+- Bot commands `/ingest`, `/check` and `/version`, from the operator's chat only
 - Error notifications to the chat, a health endpoint, and a daily backup of the data volume
 
 ## Quickstart

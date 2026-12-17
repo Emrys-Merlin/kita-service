@@ -12,7 +12,9 @@ for a note also `file_name` and `pages` (`NOTE_QUESTION_VARIABLES`), its reminde
 `remaining` (`NOTE_REMINDER_VARIABLES`), and the answer to a `/check` that asked about files
 `count` (`CHECK_ASKED_VARIABLES`); the notice for a PDF left out of a post because it is over
 Telegram's document limit the time variables, `file_name`, `size` and `limit`
-(`PDF_TOO_LARGE_VARIABLES`). The table is documented in `docs/reference/templates.md`.
+(`PDF_TOO_LARGE_VARIABLES`); the answer to `/version` the time variables and `version`
+(`VERSION_VARIABLES`), and no other template, so the version never reaches a forwarded post.
+The table is documented in `docs/reference/templates.md`.
 """
 
 from collections.abc import Mapping, Set
@@ -56,6 +58,7 @@ VARIABLES: Mapping[str, str] = {
     "size": "the PDF's size, formatted (557.0 MB); notices.pdf_too_large only",
     "limit": "Telegram's size limit for a document, formatted (50.0 MB); "
     "notices.pdf_too_large only",
+    "version": "the running version (X.Y.Z for a release); bot.version only",
 }
 
 # Realistic values for previews and the load-time length check. The fixed moment has a
@@ -74,6 +77,7 @@ EXAMPLE_REMAINING = "6 Stunden"
 EXAMPLE_COUNT = 2
 EXAMPLE_SIZE = "557.0 MB"
 EXAMPLE_LIMIT = "50.0 MB"
+EXAMPLE_VERSION = "1.4.0"
 
 TIME_VARIABLES: frozenset[str] = frozenset(
     {"date", "now", "iso_week", "iso_year", "year", "month", "day"}
@@ -92,6 +96,7 @@ NOTE_QUESTION_VARIABLES: frozenset[str] = TIME_VARIABLES | {"file_name", "pages"
 NOTE_REMINDER_VARIABLES: frozenset[str] = NOTE_QUESTION_VARIABLES | {"remaining"}
 CHECK_ASKED_VARIABLES: frozenset[str] = TIME_VARIABLES | {"count"}
 PDF_TOO_LARGE_VARIABLES: frozenset[str] = TIME_VARIABLES | {"file_name", "size", "limit"}
+VERSION_VARIABLES: frozenset[str] = TIME_VARIABLES | {"version"}
 
 
 class TemplateRenderError(Exception):
@@ -184,6 +189,7 @@ def example_values(timezone: ZoneInfo, now: datetime | None = None) -> dict[str,
         "count": EXAMPLE_COUNT,
         "size": EXAMPLE_SIZE,
         "limit": EXAMPLE_LIMIT,
+        "version": EXAMPLE_VERSION,
     }
 
 
@@ -272,6 +278,7 @@ __all__ = [
     "EXAMPLE_REMAINING",
     "EXAMPLE_SIZE",
     "EXAMPLE_STEP",
+    "EXAMPLE_VERSION",
     "FILE_VARIABLES",
     "INGEST_NAME_VARIABLES",
     "INGEST_ONLY",
@@ -285,6 +292,7 @@ __all__ = [
     "TEXT_LIMIT",
     "TIME_VARIABLES",
     "VARIABLES",
+    "VERSION_VARIABLES",
     "Template",
     "TemplateRenderError",
     "caption_length",

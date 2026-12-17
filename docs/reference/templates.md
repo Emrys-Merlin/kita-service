@@ -15,6 +15,7 @@ so they can change without a release:
 | [`ingest.name`](configuration.md#ingest) | The file name an ingested PDF is uploaded under. | the [time variables](#variables), `original_name` and `ext` |
 | [`bot.help`, `bot.received`, `bot.already_sent`, `bot.not_a_pdf`, `bot.too_large`, `bot.resend_received`, `bot.file_gone`, `bot.check_started`, `bot.check_nothing_new`](configuration.md#bot) | The bot's answers to [commands](cli.md#bot-commands). | the [time variables](#variables); in `bot.already_sent` those of the earlier post |
 | [`bot.check_asked`](configuration.md#bot) | The answer to a `/check` that asked for notes. | the [time variables](#variables) and `count` |
+| [`bot.version`](configuration.md#bot) | The answer to `/version`. | the [time variables](#variables) and `version` |
 | [`bot.note_question`](configuration.md#questions-for-a-note) | The caption of the question for a note. | the [time variables](#variables), `file_name` and `pages` |
 | [`bot.note_reminder`](configuration.md#questions-for-a-note) | The reminder to an unanswered question. | the [time variables](#variables), `file_name`, `pages` and `remaining` |
 | [`bot.no_note_button`, `bot.no_note_toast`, `bot.note_too_late`, `bot.note_retry`](configuration.md#questions-for-a-note) | The question's button, the notice after a tap, the answers to a late answer. | the [time variables](#variables) |
@@ -138,6 +139,14 @@ two of its own:
 |---|---|---|---|
 | `size` | text | The PDF's size in MB (1,000,000 bytes), one decimal. | `557.0 MB` |
 | `limit` | text | Telegram's limit for a document a bot sends, the same way. | `50.0 MB` |
+
+The answer to [`/version`](cli.md#version-command) ([`bot.version`](configuration.md#bot)) gets
+one of its own. No other template may use it, so the version never ends up in a post that is
+forwarded to the group:
+
+| Variable | Type | Meaning | Example |
+|---|---|---|---|
+| `version` | text | The running version: `X.Y.Z` for a release, `0.0.0+g<commit>` for a development image, `0.0.0+unknown` for an uninstalled source tree; shown as it is. | `1.4.0` |
 
 `iso_week`, `month` and `day` are text so they keep their leading zero; compare numbers with
 `now.isocalendar().week`, `now.month` or `now.day`.
